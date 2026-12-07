@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Basic stream extraction and inspection example using aytube.
+Basic stream extraction and format listing example.
 """
 
 from aytube import get_stream_url, list_formats, extract_video_id

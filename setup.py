@@ -2,8 +2,8 @@ from setuptools import setup, find_packages
 
 setup(
     name="aytube",
-    version="2.2.0",
-    description="Ultra-fast YouTube Video & Audio Downloader / Stream Extractor in Python (pytube & yt-dlp alternative without 403 Forbidden, 4K/1080p, Cookie support & CLI)",
+    version="2.2.1",
+    description="Lightweight Python YouTube video & audio downloader and direct stream extractor (stdlib only, cookie support & CLI)",
     long_description=open("README.md").read(),
     long_description_content_type="text/markdown",
     author="ABHISHEK THAKUR",

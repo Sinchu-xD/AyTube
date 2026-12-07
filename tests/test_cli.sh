@@ -1,5 +1,5 @@
 #!/bin/bash
-# AyTube — End-to-End CLI Integration Tests
+# End-to-end CLI tests for aytube
 # Usage: bash tests/test_cli.sh [--proxy URL] [--cookies FILE]
 
 set -e
@@ -22,7 +22,7 @@ done
 
 ARGS="$PROXY $COOKIES"
 echo "========================================="
-echo "  AyTube — CLI Integration Test Suite"
+echo "  AyTube CLI Integration Tests"
 echo "========================================="
 echo "Proxy:   ${PROXY:-none}"
 echo "Cookies: ${COOKIES:-auto-detect}"
@@ -30,7 +30,7 @@ echo "Delay:   ${DELAY}s"
 echo ""
 
 run_step() {
-    echo "━━━ $1 ━━━"
+    echo "--- $1 ---"
     eval "$2"
     echo ""
     sleep "$DELAY"

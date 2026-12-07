@@ -4,10 +4,14 @@ aytube.utils - URL parsing, HTTP fetching, configuration, and helpers.
 
 from __future__ import annotations
 
+import hashlib
+import http.client
 import http.cookiejar
 import json
 import os
 import re
+import socket
+import ssl
 import sys
 import time
 import urllib.error
@@ -105,16 +109,24 @@ def extract_video_id(url: str) -> str | None:
     return None
 
 
+_COOKIE_CACHE: dict[str, tuple[int, str, str, str | None]] = {}
+
+
 def find_cookies_path(cookies_file: str | None = None) -> str | None:
     """
-    Locate valid cookies file from argument or standard search locations.
+    Locate valid cookies file from argument, environment, config, or standard locations.
     """
-    if cookies_file and os.path.isfile(cookies_file):
+    if cookies_file and os.path.isfile(cookies_file) and os.path.getsize(cookies_file) > 0:
         return os.path.abspath(cookies_file)
+
+    for env_var in ("AYTUBE_COOKIES_FILE", "YOUTUBE_COOKIES_FILE", "AYTG_COOKIES_FILE"):
+        env_path = os.environ.get(env_var, "").strip()
+        if env_path and os.path.isfile(env_path) and os.path.getsize(env_path) > 0:
+            return os.path.abspath(env_path)
 
     cfg = load_config()
     cfg_cookie = cfg.get("cookies_file")
-    if cfg_cookie and os.path.isfile(cfg_cookie):
+    if cfg_cookie and os.path.isfile(cfg_cookie) and os.path.getsize(cfg_cookie) > 0:
         return os.path.abspath(cfg_cookie)
 
     pkg_dir = os.path.dirname(os.path.abspath(__file__))
@@ -128,16 +140,121 @@ def find_cookies_path(cookies_file: str | None = None) -> str | None:
     for d in search_dirs:
         for name in _COOKIE_NAMES:
             candidate = os.path.normpath(os.path.join(d, name))
-            if os.path.isfile(candidate):
+            if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
                 return candidate
     return None
 
 
+def load_cookie_data(cookies_file: str | None = None) -> tuple[str, str, str | None]:
+    """
+    Parse Netscape cookies file into ``(cookie_header, sapisid, visitor_id)``.
+    Cached by file mtime to avoid repeated disk parsing.
+    """
+    cf = find_cookies_path(cookies_file)
+    if not cf:
+        return "", "", None
+    try:
+        mtime_ns = os.stat(cf).st_mtime_ns
+    except OSError:
+        return "", "", None
+
+    cached = _COOKIE_CACHE.get(cf)
+    if cached and cached[0] == mtime_ns:
+        return cached[1], cached[2], cached[3]
+
+    cj = http.cookiejar.MozillaCookieJar()
+    try:
+        cj.load(cf, ignore_discard=True, ignore_expires=True)
+    except Exception:
+        return "", "", None
+
+    pairs: list[str] = []
+    cmap: dict[str, str] = {}
+    for c in cj:
+        if c.value:
+            cmap[c.name] = c.value
+            pairs.append(f"{c.name}={c.value}")
+
+    cookie_hdr = "; ".join(pairs)
+    sapisid = (
+        cmap.get("SAPISID")
+        or cmap.get("__Secure-3PAPISID")
+        or cmap.get("__Secure-1PAPISID")
+        or ""
+    )
+    visitor_id = cmap.get("VISITOR_INFO1_LIVE")
+    _COOKIE_CACHE[cf] = (mtime_ns, cookie_hdr, sapisid, visitor_id)
+    return cookie_hdr, sapisid, visitor_id
+
+
+def build_sapisidhash(sapisid: str, origin: str = "https://www.youtube.com") -> str:
+    """Compute YouTube SAPISIDHASH Authorization header value."""
+    if not sapisid:
+        return ""
+    ts = str(int(time.time()))
+    digest = hashlib.sha1(f"{ts} {sapisid} {origin}".encode("utf-8")).hexdigest()
+    return f"SAPISIDHASH {ts}_{digest}"
+
+
+def _create_ipv4_first_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
+    """Create TCP connection preferring IPv4 (AF_INET) before IPv6."""
+    host, port = address
+    err = None
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            infos = socket.getaddrinfo(host, port, family, socket.SOCK_STREAM)
+        except OSError as exc:
+            err = exc
+            continue
+        for af, socktype, proto, _, sa in infos:
+            sock = None
+            try:
+                sock = socket.socket(af, socktype, proto)
+                if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                    sock.settimeout(timeout)
+                if source_address:
+                    sock.bind(source_address)
+                sock.connect(sa)
+                return sock
+            except OSError as exc:
+                err = exc
+                if sock is not None:
+                    sock.close()
+    if err is not None:
+        raise err
+    raise OSError(f"getaddrinfo returns an empty list for {address}")
+
+
+class _IPv4HTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _create_ipv4_first_connection
+
+
+class _IPv4HTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _create_ipv4_first_connection
+
+
+class _IPv4HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_IPv4HTTPConnection, req)
+
+
+class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, context: ssl.SSLContext | None = None):
+        super().__init__(context=context)
+
+    def https_open(self, req):
+        return self.do_open(_IPv4HTTPSConnection, req, context=self._context)
+
+
 def build_opener(cookies_file: str | None = None, proxy: str | None = None) -> urllib.request.OpenerDirector:
     """
-    Build a standard urllib OpenerDirector with cookie jar and proxy support.
+    Build a standard urllib OpenerDirector with IPv4 preference, cookie jar, and proxy support.
     """
-    handlers: list[Any] = []
+    handlers: list[Any] = [_IPv4HTTPHandler(), _IPv4HTTPSHandler()]
     cf = find_cookies_path(cookies_file)
     if cf:
         try:
@@ -240,12 +357,16 @@ def get_player_response(html: str) -> dict:
 
 
 def extract_player_js_url(html: str) -> str:
-    """Extract player JS URL from watch page HTML."""
-    m = re.search(r'["\'](/s/player/[^"\']+/[a-z_]+\.js)["\']', html)
+    """Extract player JS URL from watch or TV page HTML."""
+    m = re.search(r'"jsUrl"\s*:\s*"(/s/player/[^"]+\.js)"', html)
     if m:
         return "https://www.youtube.com" + m.group(1)
 
-    m = re.search(r'(/s/player/[a-zA-Z0-9_-]+/[a-z_]+\.js)', html)
+    m = re.search(r'["\'](/s/player/[^"\']+/[a-zA-Z0-9_-]+\.js)["\']', html)
+    if m:
+        return "https://www.youtube.com" + m.group(1)
+
+    m = re.search(r'(/s/player/[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*\.js)', html)
     if m:
         return "https://www.youtube.com" + m.group(1)
 
@@ -272,7 +393,7 @@ def fetch_player_js(
     return code
 
 
-# ── Configuration Management ──────────────────────────────────────────────────
+# Config management
 
 def load_config() -> dict:
     """Load settings from ~/.config/aytube/config.json with default fallbacks."""
@@ -341,7 +462,7 @@ def setup_wizard():
     print(f"\nConfiguration saved to: {path}")
 
 
-# ── String and Formatting Helpers ─────────────────────────────────────────────
+# String and formatting helpers
 
 def safe_filename(name: str, max_len: int = 100) -> str:
     """Sanitize arbitrary video titles for use as filesystem file names."""

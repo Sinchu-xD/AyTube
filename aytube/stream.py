@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -364,6 +365,7 @@ def verify_stream(
 ) -> int:
     """
     Verify stream playability via HTTP byte-range request. Returns content length or 0.
+    Retries once on googlevideo.com 403 to allow CDN URL activation.
     """
     opener = build_opener(cookies_file, proxy)
     headers = {
@@ -376,20 +378,27 @@ def verify_stream(
         "Origin": "https://www.youtube.com",
         "Range": "bytes=0-1024",
     }
-    try:
-        req = urllib.request.Request(url, headers=headers)
-        resp = opener.open(req, timeout=timeout)
-        code = resp.getcode()
-        resp_headers = resp.info()
-        resp.close()
-        if code in (200, 206):
-            cr = resp_headers.get("Content-Range", "")
-            if "/" in cr:
-                try:
-                    return int(cr.split("/")[-1])
-                except ValueError:
-                    pass
-            return int(resp_headers.get("Content-Length", 0))
-    except Exception:
-        pass
+    max_attempts = 2 if "googlevideo.com" in url else 1
+    for attempt in range(max_attempts):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with opener.open(req, timeout=timeout) as resp:
+                code = resp.getcode()
+                resp_headers = resp.info()
+            if code in (200, 206):
+                cr = resp_headers.get("Content-Range", "")
+                if "/" in cr:
+                    try:
+                        return int(cr.split("/")[-1])
+                    except ValueError:
+                        pass
+                return int(resp_headers.get("Content-Length", 0))
+            return 0
+        except urllib.error.HTTPError as exc:
+            if exc.code == 403 and attempt + 1 < max_attempts:
+                time.sleep(2.8)
+                continue
+            return 0
+        except Exception:
+            return 0
     return 0

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 296" width="920" height="296" role="img" aria-label="AyTube Feature Cards">
+  <defs>
+    <linearGradient id="surface" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#111114"/>
+      <stop offset="100%" stop-color="#18181b"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Card 1 -->
+  <g transform="translate(2, 4)">
+    <rect width="296" height="138" rx="14" fill="url(#surface)" stroke="#ef4444" stroke-opacity="0.4" stroke-width="1.4"/>
+    <rect x="18" y="18" width="34" height="34" rx="9" fill="#ef4444" fill-opacity="0.14" stroke="#ef4444" stroke-opacity="0.4"/>
+    <text x="35" y="40" text-anchor="middle" font-family="monospace" font-size="15" font-weight="700" fill="#f87171">0</text>
+    <text x="64" y="34" font-family="system-ui, sans-serif" font-size="14.5" font-weight="700" fill="#fafafa">Zero Python Dependencies</text>
+    <text x="64" y="49" font-family="system-ui, sans-serif" font-size="11" fill="#f87171">Pure stdlib · Python 3.10+</text>
+    <text x="18" y="78" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">No yt-dlp, no pytube, no aiohttp.</text>
+    <text x="18" y="96" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">Built on urllib, http.client, and</text>
+    <text x="18" y="114" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">IPv4-first socket handlers.</text>
+  </g>
+
+  <!-- Card 2 -->
+  <g transform="translate(312, 4)">
+    <rect width="296" height="138" rx="14" fill="url(#surface)" stroke="#fb7185" stroke-opacity="0.4" stroke-width="1.4"/>
+    <rect x="18" y="18" width="34" height="34" rx="9" fill="#fb7185" fill-opacity="0.14" stroke="#fb7185" stroke-opacity="0.4"/>
+    <circle cx="35" cy="35" r="7" fill="none" stroke="#fda4af" stroke-width="2"/>
+    <text x="64" y="34" font-family="system-ui, sans-serif" font-size="14.5" font-weight="700" fill="#fafafa">TVHTML5 + Cookie Auth</text>
+    <text x="64" y="49" font-family="system-ui, sans-serif" font-size="11" fill="#fda4af">SAPISIDHASH · Age &amp; Bot Bypass</text>
+    <text x="18" y="78" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">Auto-discovers cookies.txt and</text>
+    <text x="18" y="96" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">handles music, age-gated videos,</text>
+    <text x="18" y="114" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">and 403 CDN activation retries.</text>
+  </g>
+
+  <!-- Card 3 -->
+  <g transform="translate(622, 4)">
+    <rect width="296" height="138" rx="14" fill="url(#surface)" stroke="#f59e0b" stroke-opacity="0.4" stroke-width="1.4"/>
+    <rect x="18" y="18" width="34" height="34" rx="9" fill="#f59e0b" fill-opacity="0.14" stroke="#f59e0b" stroke-opacity="0.4"/>
+    <path d="M27 35 H43 M38 30 L43 35 L38 40" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="64" y="34" font-family="system-ui, sans-serif" font-size="14.5" font-weight="700" fill="#fafafa">Unthrottled Range DL</text>
+    <text x="64" y="49" font-family="system-ui, sans-serif" font-size="11" fill="#fbbf24">2 MB chunks · Resumable</text>
+    <text x="18" y="78" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">Bounded Range requests avoid</text>
+    <text x="18" y="96" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">playback-rate throttling, plus</text>
+    <text x="18" y="114" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">lossless FFmpeg 4K/1080p muxing.</text>
+  </g>
+
+  <!-- Card 4 -->
+  <g transform="translate(2, 154)">
+    <rect width="296" height="138" rx="14" fill="url(#surface)" stroke="#38bdf8" stroke-opacity="0.4" stroke-width="1.4"/>
+    <rect x="18" y="18" width="34" height="34" rx="9" fill="#38bdf8" fill-opacity="0.14" stroke="#38bdf8" stroke-opacity="0.4"/>
+    <polygon points="31,29 41,35 31,41" fill="#38bdf8"/>
+    <text x="64" y="34" font-family="system-ui, sans-serif" font-size="14.5" font-weight="700" fill="#fafafa">Runtime Cipher + n Solver</text>
+    <text x="64" y="49" font-family="system-ui, sans-serif" font-size="11" fill="#38bdf8">Cached per player revision</text>
+    <text x="18" y="78" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">Deciphers signatureCipher and n</text>
+    <text x="18" y="96" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">tokens directly from YouTube JS</text>
+    <text x="18" y="114" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">without external solver bundles.</text>
+  </g>
+
+  <!-- Card 5 -->
+  <g transform="translate(312, 154)">
+    <rect width="296" height="138" rx="14" fill="url(#surface)" stroke="#34d399" stroke-opacity="0.4" stroke-width="1.4"/>
+    <rect x="18" y="18" width="34" height="34" rx="9" fill="#34d399" fill-opacity="0.14" stroke="#34d399" stroke-opacity="0.4"/>
+    <rect x="27" y="29" width="16" height="12" rx="2" fill="none" stroke="#34d399" stroke-width="2"/>
+    <text x="64" y="34" font-family="system-ui, sans-serif" font-size="14.5" font-weight="700" fill="#fafafa">Metadata, Subs &amp; Search</text>
+    <text x="64" y="49" font-family="system-ui, sans-serif" font-size="11" fill="#34d399">Playlists · Chapters · Related</text>
+    <text x="18" y="78" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">Supports lockupViewModel playlists</text>
+    <text x="18" y="96" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">and related feeds, chapter markers,</text>
+    <text x="18" y="114" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">captions, thumbnails, and channels.</text>
+  </g>
+
+  <!-- Card 6 -->
+  <g transform="translate(622, 154)">
+    <rect width="296" height="138" rx="14" fill="url(#surface)" stroke="#a78bfa" stroke-opacity="0.4" stroke-width="1.4"/>
+    <rect x="18" y="18" width="34" height="34" rx="9" fill="#a78bfa" fill-opacity="0.14" stroke="#a78bfa" stroke-opacity="0.4"/>
+    <text x="35" y="39" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#c4b5fd">&gt;_</text>
+    <text x="64" y="34" font-family="system-ui, sans-serif" font-size="14.5" font-weight="700" fill="#fafafa">CLI &amp; Cookie Extension</text>
+    <text x="64" y="49" font-family="system-ui, sans-serif" font-size="11" fill="#c4b5fd">13 subcommands · JSON output</text>
+    <text x="18" y="78" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">Scriptable CLI plus a bundled</text>
+    <text x="18" y="96" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">1-click cookie exporter for Chrome,</text>
+    <text x="18" y="114" font-family="system-ui, sans-serif" font-size="12" fill="#a1a1aa">Firefox, and Kiwi on Android.</text>
+  </g>
+</svg>

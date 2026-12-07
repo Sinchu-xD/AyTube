@@ -1,26 +1,57 @@
 """
 aytube.innertube - YouTube internal API client (v1/player, browse, next).
 
-Direct access to YouTube's client endpoints without deciphering overhead.
+Direct access to YouTube's client endpoints with SAPISIDHASH cookie auth
+and TVHTML5 / ANDROID_VR / WEB client profiles.
 """
 
 from __future__ import annotations
 
-import http.cookiejar
 import json
 import os
+import re
+import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
-from .utils import build_opener, find_cookies_path
+from .utils import build_opener, build_sapisidhash, load_cookie_data
 
-_INNERTUBE_URL = "https://www.youtube.com/youtubei/v1/player"
-_BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse"
-_NEXT_URL = "https://www.youtube.com/youtubei/v1/next"
+_INNERTUBE_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+_BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+_NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
+_YT_ORIGIN = "https://www.youtube.com"
+
+_TV_USER_AGENT = (
+    "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
+    "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
+)
+_WEB_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+)
+_TV_CLIENT_VERSION = "5.20260707"
+_WEB_CLIENT_VERSION = "2.20260708.00.00"
+
+_TV_CACHE_TTL = 6 * 3600.0
+_CACHE_DIR = Path(os.path.expanduser("~/.cache/aytube"))
+_TV_PLAYER_MEM: dict[str, Any] | None = None
 
 # Client profiles for Innertube
 CLIENT_PROFILES = {
+    "TV": {
+        "clientName": "TVHTML5",
+        "clientVersion": _TV_CLIENT_VERSION,
+        "deviceMake": "Samsung",
+        "deviceModel": "UKS9800",
+        "userAgent": _TV_USER_AGENT,
+        "osName": "Tizen",
+        "osVersion": "2.4.0",
+        "hl": "en",
+        "timeZone": "UTC",
+        "utcOffsetMinutes": 0,
+    },
     "ANDROID_VR": {
         "clientName": "ANDROID_VR",
         "clientVersion": "1.56.21",
@@ -30,55 +61,243 @@ CLIENT_PROFILES = {
     },
     "WEB": {
         "clientName": "WEB",
-        "clientVersion": "2.20241001.01.00",
+        "clientVersion": _WEB_CLIENT_VERSION,
         "hl": "en",
         "gl": "US",
     },
     "IOS": {
         "clientName": "IOS",
-        "clientVersion": "19.29.1",
+        "clientVersion": "20.10.4",
         "deviceModel": "iPhone16,2",
-        "hl": "en",
-        "gl": "US",
-    },
-    "TV": {
-        "clientName": "TVHTML5",
-        "clientVersion": "7.20241001.00.00",
         "hl": "en",
         "gl": "US",
     },
 }
 
 
-def _build_api_headers(cookies_file: str | None = None) -> dict[str, str]:
+def _build_api_headers(
+    cookies_file: str | None = None,
+    *,
+    user_agent: str = _WEB_USER_AGENT,
+    client_name_id: str | None = None,
+    client_version: str | None = None,
+) -> dict[str, str]:
     headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
-        ),
+        "User-Agent": user_agent,
         "Accept": "application/json",
         "Accept-Language": "en-US,en;q=0.9",
         "Content-Type": "application/json",
-        "Origin": "https://www.youtube.com",
-        "Referer": "https://www.youtube.com/",
+        "Origin": _YT_ORIGIN,
+        "X-Origin": _YT_ORIGIN,
+        "Referer": f"{_YT_ORIGIN}/",
     }
+    if client_name_id:
+        headers["X-Youtube-Client-Name"] = client_name_id
+    if client_version:
+        headers["X-Youtube-Client-Version"] = client_version
 
-    cf = find_cookies_path(cookies_file)
-    if cf and os.path.isfile(cf):
+    cookie_hdr, sapisid, visitor_id = load_cookie_data(cookies_file)
+    if cookie_hdr:
+        headers["Cookie"] = cookie_hdr
+        headers["X-Goog-Authuser"] = "0"
+    if sapisid:
+        auth = build_sapisidhash(sapisid, _YT_ORIGIN)
+        if auth:
+            headers["Authorization"] = auth
+    if visitor_id:
+        headers["X-Goog-Visitor-Id"] = visitor_id
+
+    return headers
+
+
+def get_tv_player_context(
+    cookies_file: str | None = None,
+    proxy: str | None = None,
+    timeout: int = 20,
+    force_refresh: bool = False,
+) -> dict[str, Any] | None:
+    """
+    Fetch and cache TVHTML5 player JS URL, signatureTimestamp (sts), and JS code.
+    """
+    global _TV_PLAYER_MEM
+    now = time.time()
+    cache_file = _CACHE_DIR / "tv_player.json"
+
+    if not force_refresh and _TV_PLAYER_MEM is not None:
+        if now - float(_TV_PLAYER_MEM.get("saved_at", 0.0)) < _TV_CACHE_TTL:
+            return _TV_PLAYER_MEM
+
+    if not force_refresh and cache_file.is_file():
         try:
-            cj = http.cookiejar.MozillaCookieJar()
-            cj.load(cf, ignore_discard=True, ignore_expires=True)
-            cookie_pairs = [f"{c.name}={c.value}" for c in cj if c.value]
-            if cookie_pairs:
-                headers["Cookie"] = "; ".join(cookie_pairs)
-            for c in cj:
-                if c.name == "VISITOR_INFO1_LIVE":
-                    headers["X-Goog-Visitor-Id"] = c.value
-                    break
+            disk = json.loads(cache_file.read_text(encoding="utf-8"))
+            if (
+                now - float(disk.get("saved_at", 0.0)) < _TV_CACHE_TTL
+                and disk.get("sts")
+                and disk.get("js_code")
+            ):
+                _TV_PLAYER_MEM = disk
+                return disk
         except Exception:
             pass
 
-    return headers
+    opener = build_opener(cookies_file, proxy)
+    cookie_hdr, _, _ = load_cookie_data(cookies_file)
+    tv_hdrs = {"User-Agent": _TV_USER_AGENT}
+    if cookie_hdr:
+        tv_hdrs["Cookie"] = cookie_hdr
+
+    try:
+        req = urllib.request.Request(f"{_YT_ORIGIN}/tv", headers=tv_hdrs)
+        with opener.open(req, timeout=timeout) as resp:
+            tv_html = resp.read().decode("utf-8", errors="replace")
+
+        m_js = re.search(r'"jsUrl"\s*:\s*"([^"]+)"', tv_html)
+        if not m_js:
+            return None
+        js_path = m_js.group(1)
+
+        req2 = urllib.request.Request(f"{_YT_ORIGIN}{js_path}", headers={"User-Agent": _TV_USER_AGENT})
+        with opener.open(req2, timeout=timeout) as resp2:
+            js_code = resp2.read().decode("utf-8", errors="replace")
+
+        m_sts = re.search(r"signatureTimestamp:(\d+)", js_code)
+        if not m_sts:
+            return None
+        sts = int(m_sts.group(1))
+    except Exception:
+        return None
+
+    record = {
+        "js_path": js_path,
+        "sts": sts,
+        "js_code": js_code,
+        "saved_at": now,
+    }
+    _TV_PLAYER_MEM = record
+    try:
+        os.makedirs(_CACHE_DIR, exist_ok=True)
+        tmp = f"{cache_file}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fp:
+            json.dump(record, fp)
+        os.replace(tmp, cache_file)
+    except Exception:
+        pass
+
+    return record
+
+
+def _has_formats(resp: dict[str, Any]) -> bool:
+    sd = resp.get("streamingData", {})
+    fmts = sd.get("formats", []) + sd.get("adaptiveFormats", [])
+    return any(f.get("url") or f.get("signatureCipher") or f.get("cipher") for f in fmts)
+
+
+def fetch_player_response_with_js(
+    video_id: str,
+    cookies_file: str | None = None,
+    proxy: str | None = None,
+    timeout: int = 30,
+    client: dict | None = None,
+    po_token: str | None = None,
+) -> tuple[dict, str | None]:
+    """
+    Fetch player response JSON along with accompanying player JS code (if TVHTML5 was used).
+    """
+    cookie_hdr, _, _ = load_cookie_data(cookies_file)
+
+    if client:
+        profiles = [client]
+    elif cookie_hdr:
+        # Authenticated TVHTML5 bypasses YouTube bot checks and age gates
+        profiles = [
+            CLIENT_PROFILES["TV"],
+            CLIENT_PROFILES["ANDROID_VR"],
+            CLIENT_PROFILES["WEB"],
+        ]
+    else:
+        # Without cookies, try ANDROID_VR (pre-signed) then TVHTML5, then WEB
+        profiles = [
+            CLIENT_PROFILES["ANDROID_VR"],
+            CLIENT_PROFILES["TV"],
+            CLIENT_PROFILES["WEB"],
+        ]
+
+    opener = build_opener(cookies_file, proxy)
+    last_response: dict = {}
+
+    for profile in profiles:
+        cname = profile.get("clientName", "")
+        is_tv = cname == "TVHTML5"
+        player_js: str | None = None
+
+        body: dict[str, Any] = {
+            "videoId": video_id,
+            "context": {"client": profile},
+            "contentCheckOk": True,
+            "racyCheckOk": True,
+        }
+
+        if is_tv:
+            tv_ctx = get_tv_player_context(cookies_file=cookies_file, proxy=proxy, timeout=timeout)
+            if not tv_ctx:
+                continue
+            player_js = tv_ctx["js_code"]
+            body["playbackContext"] = {
+                "contentPlaybackContext": {
+                    "html5Preference": "HTML5_PREF_WANTS",
+                    "signatureTimestamp": int(tv_ctx["sts"]),
+                }
+            }
+            headers = _build_api_headers(
+                cookies_file,
+                user_agent=_TV_USER_AGENT,
+                client_name_id="7",
+                client_version=_TV_CLIENT_VERSION,
+            )
+        elif cname == "WEB":
+            headers = _build_api_headers(
+                cookies_file,
+                user_agent=_WEB_USER_AGENT,
+                client_name_id="1",
+                client_version=_WEB_CLIENT_VERSION,
+            )
+        else:
+            headers = _build_api_headers(cookies_file)
+
+        if po_token:
+            body["params"] = "2AMEFdEtp8LaSRkgM6vJk66AKvGjJQDz0qFhYnVwWS1KQlJhU0pM"
+            body["cpn"] = "default"
+            headers["X-PoToken"] = po_token
+
+        data = json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(_INNERTUBE_URL, data=data, headers=headers, method="POST")
+
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                response_data = json.loads(resp.read().decode("utf-8"))
+            last_response = response_data
+            if _has_formats(response_data):
+                return response_data, player_js
+            # If TV sts expired, force refresh once
+            if is_tv and response_data.get("playabilityStatus", {}).get("reason", "").startswith("The page needs"):
+                tv_ctx = get_tv_player_context(
+                    cookies_file=cookies_file, proxy=proxy, timeout=timeout, force_refresh=True
+                )
+                if tv_ctx:
+                    player_js = tv_ctx["js_code"]
+                    body["playbackContext"]["contentPlaybackContext"]["signatureTimestamp"] = int(tv_ctx["sts"])
+                    req2 = urllib.request.Request(
+                        _INNERTUBE_URL, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"
+                    )
+                    with opener.open(req2, timeout=timeout) as resp2:
+                        response_data = json.loads(resp2.read().decode("utf-8"))
+                    last_response = response_data
+                    if _has_formats(response_data):
+                        return response_data, player_js
+        except Exception:
+            continue
+
+    return last_response, None
 
 
 def fetch_player_response(
@@ -90,49 +309,83 @@ def fetch_player_response(
     po_token: str | None = None,
 ) -> dict:
     """
-    Fetch player response JSON with direct streamingData formats.
+    Fetch player response JSON with streamingData formats.
     """
-    profiles = [client] if client else [
-        CLIENT_PROFILES["ANDROID_VR"],
-        CLIENT_PROFILES["WEB"],
-        CLIENT_PROFILES["IOS"],
-    ]
+    resp, _ = fetch_player_response_with_js(
+        video_id,
+        cookies_file=cookies_file,
+        proxy=proxy,
+        timeout=timeout,
+        client=client,
+        po_token=po_token,
+    )
+    return resp
 
-    opener = build_opener(cookies_file, proxy)
-    last_response: dict = {}
 
-    for profile in profiles:
-        body: dict[str, Any] = {
-            "videoId": video_id,
-            "context": {
-                "client": profile,
-            },
-        }
+def _parse_lockup_view_model(lockup: dict[str, Any], seen: set[str]) -> dict[str, Any] | None:
+    """Parse modern YouTube lockupViewModel payload into a normalized video dict."""
+    cmd = (
+        lockup.get("rendererContext", {})
+        .get("commandContext", {})
+        .get("onTap", {})
+        .get("innertubeCommand", {})
+    )
+    vid = cmd.get("watchEndpoint", {}).get("videoId") or lockup.get("contentId")
+    if not vid:
+        overlays = lockup.get("contentImage", {}).get("thumbnailViewModel", {}).get("overlays", [])
+        for ov in overlays:
+            badges = ov.get("thumbnailBottomOverlayViewModel", {}).get("badges", [])
+            for b in badges:
+                vid = b.get("thumbnailBadgeViewModel", {}).get("animationActivationTargetId")
+                if vid:
+                    break
+            if vid:
+                break
+    if not vid or not isinstance(vid, str) or len(vid) != 11 or vid in seen:
+        return None
+    seen.add(vid)
 
-        if po_token:
-            body["params"] = "2AMEFdEtp8LaSRkgM6vJk66AKvGjJQDz0qFhYnVwWS1KQlJhU0pM"
-            body["cpn"] = "default"
+    meta = lockup.get("metadata", {}).get("lockupMetadataViewModel", {})
+    title = meta.get("title", {}).get("content", "")
+    rows = meta.get("metadata", {}).get("contentMetadataViewModel", {}).get("metadataRows", [])
+    channel = ""
+    views = ""
+    if len(rows) > 0:
+        parts0 = rows[0].get("metadataParts", [])
+        if parts0:
+            channel = parts0[0].get("text", {}).get("content", "")
+    if len(rows) > 1:
+        parts1 = rows[1].get("metadataParts", [])
+        if parts1:
+            views = parts1[0].get("text", {}).get("content", "")
 
-        headers = _build_api_headers(cookies_file)
-        if po_token:
-            headers["X-PoToken"] = po_token
+    sources = (
+        lockup.get("contentImage", {})
+        .get("thumbnailViewModel", {})
+        .get("image", {})
+        .get("sources", [])
+    )
+    thumb = sources[-1].get("url", "") if sources else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
 
-        data = json.dumps(body).encode("utf-8")
-        req = urllib.request.Request(_INNERTUBE_URL, data=data, headers=headers, method="POST")
+    duration = ""
+    overlays = lockup.get("contentImage", {}).get("thumbnailViewModel", {}).get("overlays", [])
+    for ov in overlays:
+        badges = ov.get("thumbnailBottomOverlayViewModel", {}).get("badges", [])
+        for b in badges:
+            t = b.get("thumbnailBadgeViewModel", {}).get("text")
+            if t and ":" in t:
+                duration = t
+                break
 
-        try:
-            resp = opener.open(req, timeout=timeout)
-            response_data = json.loads(resp.read().decode("utf-8"))
-            resp.close()
-            last_response = response_data
-            sd = response_data.get("streamingData", {})
-            fmts = sd.get("formats", []) + sd.get("adaptiveFormats", [])
-            if any("url" in f for f in fmts):
-                return response_data
-        except Exception:
-            continue
-
-    return last_response
+    return {
+        "video_id": vid,
+        "title": title or f"Video {vid}",
+        "url": f"https://www.youtube.com/watch?v={vid}",
+        "channel": channel,
+        "thumbnail": thumb,
+        "duration": duration,
+        "view_count": views,
+    }
 
 
 def fetch_playlist(
@@ -149,23 +402,23 @@ def fetch_playlist(
     browse_id = f"VL{clean_id}"
 
     opener = build_opener(cookies_file, proxy)
-    headers = _build_api_headers(cookies_file)
-    headers["X-YouTube-Client-Name"] = "1"
-    headers["X-YouTube-Client-Version"] = "2.20241001.01.00"
+    headers = _build_api_headers(
+        cookies_file,
+        user_agent=_WEB_USER_AGENT,
+        client_name_id="1",
+        client_version=_WEB_CLIENT_VERSION,
+    )
 
     body = {
         "browseId": browse_id,
-        "context": {
-            "client": CLIENT_PROFILES["WEB"],
-        },
+        "context": {"client": CLIENT_PROFILES["WEB"]},
         "params": "wAEB",
     }
 
     try:
         req = urllib.request.Request(_BROWSE_URL, data=json.dumps(body).encode("utf-8"), headers=headers)
-        resp = opener.open(req, timeout=timeout)
-        data = json.loads(resp.read().decode("utf-8"))
-        resp.close()
+        with opener.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
     except Exception:
         return []
 
@@ -176,19 +429,26 @@ def fetch_playlist(
         if len(videos) >= max_results:
             return
         if isinstance(obj, dict):
-            vid = obj.get("videoId") or obj.get("id", "")
-            if isinstance(vid, str) and len(vid) == 11 and vid not in seen:
-                title = _find_text(obj)
-                thumb = _find_thumb(obj)
-                seen.add(vid)
-                videos.append({
-                    "video_id": vid,
-                    "title": title or f"Video {vid}",
-                    "url": f"https://www.youtube.com/watch?v={vid}",
-                    "position": len(videos) + 1,
-                    "thumbnail": thumb,
-                })
+            if "lockupViewModel" in obj:
+                item = _parse_lockup_view_model(obj["lockupViewModel"], seen)
+                if item:
+                    item["position"] = len(videos) + 1
+                    videos.append(item)
                 return
+            for rkey in ("playlistVideoRenderer", "playlistPanelVideoRenderer"):
+                if rkey in obj:
+                    pvr = obj[rkey]
+                    vid = pvr.get("videoId")
+                    if isinstance(vid, str) and len(vid) == 11 and vid not in seen:
+                        seen.add(vid)
+                        videos.append({
+                            "video_id": vid,
+                            "title": _find_text(pvr) or f"Video {vid}",
+                            "url": f"https://www.youtube.com/watch?v={vid}",
+                            "position": len(videos) + 1,
+                            "thumbnail": _find_thumb(pvr) or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                        })
+                    return
             for v in obj.values():
                 walk(v)
         elif isinstance(obj, list):
@@ -211,110 +471,77 @@ def fetch_related(
     Supports modern lockupViewModel and classic compactVideoRenderer payloads.
     """
     opener = build_opener(cookies_file, proxy)
-    headers = _build_api_headers(cookies_file)
+    headers = _build_api_headers(
+        cookies_file,
+        user_agent=_WEB_USER_AGENT,
+        client_name_id="1",
+        client_version=_WEB_CLIENT_VERSION,
+    )
 
     body = {
         "videoId": video_id,
-        "context": {
-            "client": CLIENT_PROFILES["WEB"],
-        },
+        "context": {"client": CLIENT_PROFILES["WEB"]},
     }
 
     try:
         req = urllib.request.Request(_NEXT_URL, data=json.dumps(body).encode("utf-8"), headers=headers)
-        resp = opener.open(req, timeout=timeout)
-        data = json.loads(resp.read().decode("utf-8"))
-        resp.close()
+        with opener.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
     except Exception:
         return []
 
     videos: list[dict] = []
     seen: set[str] = {video_id}
 
-    secondary = data.get("contents", {}).get("twoColumnWatchNextResults", {}).get("secondaryResults", {}).get("secondaryResults", {}).get("results", [])
-    for item in secondary:
+    secondary = (
+        data.get("contents", {})
+        .get("twoColumnWatchNextResults", {})
+        .get("secondaryResults", {})
+        .get("secondaryResults", {})
+        .get("results", [])
+    )
+
+    def _walk_related(obj: Any):
         if len(videos) >= max_results:
-            break
+            return
+        if isinstance(obj, dict):
+            lockup = obj.get("lockupViewModel")
+            if lockup:
+                parsed = _parse_lockup_view_model(lockup, seen)
+                if parsed:
+                    videos.append(parsed)
+                return
+            cvr = obj.get("compactVideoRenderer")
+            if cvr:
+                vid = cvr.get("videoId")
+                if vid and vid not in seen and len(vid) == 11:
+                    seen.add(vid)
+                    title = cvr.get("title", {}).get("simpleText") or (
+                        cvr.get("title", {}).get("runs", [{}])[0].get("text", "")
+                    )
+                    channel = cvr.get("shortBylineText", {}).get("runs", [{}])[0].get("text", "")
+                    thumbs = cvr.get("thumbnail", {}).get("thumbnails", [])
+                    thumb = thumbs[-1].get("url") if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+                    duration = cvr.get("lengthText", {}).get("simpleText", "")
+                    views = cvr.get("viewCountText", {}).get("simpleText", "")
+                    videos.append({
+                        "video_id": vid,
+                        "title": title or f"Video {vid}",
+                        "url": f"https://www.youtube.com/watch?v={vid}",
+                        "channel": channel,
+                        "thumbnail": thumb,
+                        "duration": duration,
+                        "view_count": views,
+                    })
+                return
+            for v in obj.values():
+                _walk_related(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk_related(item)
 
-        # 1. Modern YouTube lockupViewModel
-        lockup = item.get("lockupViewModel")
-        if lockup:
-            cmd = lockup.get("rendererContext", {}).get("commandContext", {}).get("onTap", {}).get("innertubeCommand", {})
-            vid = cmd.get("watchEndpoint", {}).get("videoId")
-            if not vid:
-                overlays = lockup.get("contentImage", {}).get("thumbnailViewModel", {}).get("overlays", [])
-                for ov in overlays:
-                    badges = ov.get("thumbnailBottomOverlayViewModel", {}).get("badges", [])
-                    for b in badges:
-                        vid = b.get("thumbnailBadgeViewModel", {}).get("animationActivationTargetId")
-                        if vid:
-                            break
-                    if vid:
-                        break
-            if not vid or vid in seen or len(vid) != 11:
-                continue
-            seen.add(vid)
+    _walk_related(secondary)
 
-            title = lockup.get("metadata", {}).get("lockupMetadataViewModel", {}).get("title", {}).get("content", "")
-            rows = lockup.get("metadata", {}).get("lockupMetadataViewModel", {}).get("metadata", {}).get("contentMetadataViewModel", {}).get("metadataRows", [])
-            channel = ""
-            views = ""
-            if len(rows) > 0:
-                parts0 = rows[0].get("metadataParts", [])
-                if parts0:
-                    channel = parts0[0].get("text", {}).get("content", "")
-            if len(rows) > 1:
-                parts1 = rows[1].get("metadataParts", [])
-                if parts1:
-                    views = parts1[0].get("text", {}).get("content", "")
-
-            sources = lockup.get("contentImage", {}).get("thumbnailViewModel", {}).get("image", {}).get("sources", [])
-            thumb = sources[-1].get("url", "") if sources else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-
-            duration = ""
-            overlays = lockup.get("contentImage", {}).get("thumbnailViewModel", {}).get("overlays", [])
-            for ov in overlays:
-                badges = ov.get("thumbnailBottomOverlayViewModel", {}).get("badges", [])
-                for b in badges:
-                    t = b.get("thumbnailBadgeViewModel", {}).get("text")
-                    if t and ":" in t:
-                        duration = t
-                        break
-
-            videos.append({
-                "video_id": vid,
-                "title": title or f"Video {vid}",
-                "url": f"https://www.youtube.com/watch?v={vid}",
-                "channel": channel,
-                "thumbnail": thumb,
-                "duration": duration,
-                "view_count": views,
-            })
-            continue
-
-        # 2. Classic compactVideoRenderer
-        cvr = item.get("compactVideoRenderer")
-        if cvr:
-            vid = cvr.get("videoId")
-            if vid and vid not in seen and len(vid) == 11:
-                seen.add(vid)
-                title = cvr.get("title", {}).get("simpleText") or (cvr.get("title", {}).get("runs", [{}])[0].get("text", ""))
-                channel = cvr.get("shortBylineText", {}).get("runs", [{}])[0].get("text", "")
-                thumbs = cvr.get("thumbnail", {}).get("thumbnails", [])
-                thumb = thumbs[-1].get("url") if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-                duration = cvr.get("lengthText", {}).get("simpleText", "")
-                views = cvr.get("viewCountText", {}).get("simpleText", "")
-                videos.append({
-                    "video_id": vid,
-                    "title": title or f"Video {vid}",
-                    "url": f"https://www.youtube.com/watch?v={vid}",
-                    "channel": channel,
-                    "thumbnail": thumb,
-                    "duration": duration,
-                    "view_count": views,
-                })
-
-    # Fallback to recursive walker if no items matched
     if not videos:
         def walk(obj: Any):
             if len(videos) >= max_results:
@@ -390,13 +617,14 @@ def _find_channel(obj: dict) -> str:
 def is_available() -> bool:
     """Test if Innertube endpoint is accessible."""
     try:
+        opener = build_opener()
         req = urllib.request.Request(
             _INNERTUBE_URL,
             data=json.dumps({"context": {"client": CLIENT_PROFILES["ANDROID_VR"]}, "videoId": "dQw4w9WgXcQ"}).encode(),
             headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with opener.open(req, timeout=8) as resp:
             return resp.status == 200
     except Exception:
         return False

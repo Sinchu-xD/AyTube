@@ -196,7 +196,45 @@ def get_chapters(
             if results:
                 return results
 
-    # Strategy 2: Parse description timestamps
+    # Strategy 2: Parse chapterRenderer from ytInitialData in watch page HTML
+    yt_data_m = re.search(r'ytInitialData\s*=\s*({.+?});\s*</script>', page_html, re.DOTALL)
+    if yt_data_m:
+        try:
+            yt_data = json.loads(yt_data_m.group(1))
+            chapters: list[dict[str, Any]] = []
+            seen_ch: set[tuple[str, int]] = set()
+
+            def _walk_chapters(obj: Any):
+                if isinstance(obj, dict):
+                    if "chapterRenderer" in obj:
+                        cr = obj["chapterRenderer"]
+                        t = cr.get("title", {}).get("simpleText", "") or (
+                            cr.get("title", {}).get("runs", [{}])[0].get("text", "")
+                        )
+                        st_ms = cr.get("timeRangeStartMillis", 0)
+                        sec = int(st_ms // 1000)
+                        key = (t, sec)
+                        if t and key not in seen_ch:
+                            seen_ch.add(key)
+                            chapters.append({
+                                "title": t,
+                                "start_time": sec,
+                                "start_time_formatted": format_duration(sec),
+                            })
+                        return
+                    for v in obj.values():
+                        _walk_chapters(v)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        _walk_chapters(item)
+
+            _walk_chapters(yt_data)
+            if chapters:
+                return chapters
+        except Exception:
+            pass
+
+    # Strategy 3: Parse description timestamps
     desc = pr.get("videoDetails", {}).get("shortDescription", "")
     ts_pattern = re.compile(r'^(\d{1,2}:)?(\d{1,2}):(\d{2})\s+(.+)', re.MULTILINE)
     parsed_chapters = []

@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """
-Custom cookies and proxy configuration example using aytube.
-
-Demonstrates bypassing YouTube's datacenter bot checks and rate limits
-using Netscape HTTP cookie files and forward proxies.
+Custom cookies and proxy example for aytube.
 """
 
 import os

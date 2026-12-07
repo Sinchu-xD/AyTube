@@ -1,13 +1,14 @@
 """
-aytube.cipher - Reverse-engineered signature and n-parameter deciphering.
+aytube.cipher - Signature and n-parameter deciphering for YouTube streams.
 
-Handles YouTube's signature scrambling (legacy array operations and modern AES-128-CTR)
-and n-parameter throttling deciphering.
+Uses pure-Python array ops when available and a small Node.js runner
+for obfuscated TVHTML5 / base.js player scripts.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -15,9 +16,14 @@ import shutil
 import subprocess
 import tempfile
 import urllib.parse
+from pathlib import Path
 from typing import Any, Callable
 
-# ── Cipher URL Helpers ────────────────────────────────────────────────────────
+# Cipher URL helpers
+
+_SOLVER_MEM_CACHE: dict[str, "_PlayerSolver"] = {}
+_CACHE_DIR = Path(os.path.expanduser("~/.cache/aytube"))
+
 
 def decode_signature_cipher(cipher_str: str) -> dict[str, str]:
     """
@@ -30,14 +36,15 @@ def decode_signature_cipher(cipher_str: str) -> dict[str, str]:
 
 def resolve_signature_format(fmt: dict) -> str:
     """Extract full stream URL from format dictionary."""
-    if fmt.get("signatureCipher"):
-        parts = decode_signature_cipher(fmt["signatureCipher"])
+    raw_cipher = fmt.get("signatureCipher") or fmt.get("cipher")
+    if raw_cipher:
+        parts = decode_signature_cipher(raw_cipher)
         base_url = parts.get("url", "")
         sp = parts.get("sp", "signature")
         sig = parts.get("s", "")
         if base_url and sig:
             sep = "&" if "?" in base_url else "?"
-            return f"{base_url}{sep}{sp}={sig}"
+            return f"{base_url}{sep}{sp}={urllib.parse.quote(sig, safe='')}"
         return base_url
 
     if fmt.get("url"):
@@ -46,7 +53,7 @@ def resolve_signature_format(fmt: dict) -> str:
         sp = fmt.get("sp", "signature")
         if sig:
             sep = "&" if "?" in url_str else "?"
-            url_str = f"{url_str}{sep}{sp}={sig}"
+            url_str = f"{url_str}{sep}{sp}={urllib.parse.quote(sig, safe='')}"
         return url_str
 
     return ""
@@ -54,14 +61,15 @@ def resolve_signature_format(fmt: dict) -> str:
 
 def has_cipher(all_formats: list[dict]) -> bool:
     """Check if any format contains encrypted signature parameters."""
-    return any(fmt.get("signatureCipher") or fmt.get("s") for fmt in all_formats)
+    return any(fmt.get("signatureCipher") or fmt.get("cipher") or fmt.get("s") for fmt in all_formats)
 
 
 def has_n_parameter(all_formats: list[dict]) -> bool:
     """Check if formats require n-parameter anti-throttling deciphering."""
     for fmt in all_formats:
-        cipher = fmt.get("signatureCipher", "")
-        if "&n=" in cipher or fmt.get("n"):
+        cipher = fmt.get("signatureCipher") or fmt.get("cipher") or ""
+        url = fmt.get("url", "")
+        if "&n=" in cipher or "?n=" in cipher or "&n=" in url or "?n=" in url or fmt.get("n"):
             return True
     return False
 
@@ -73,17 +81,18 @@ def apply_n_parameter(url: str, n_value: str, n_func: Callable | None) -> str:
     try:
         new_n = decipher_n(n_func, n_value)
         if new_n and new_n != n_value:
-            if "&n=" in url:
-                url = re.sub(r'([?&])n=[^&]+', rf'\g<1>n={new_n}', url)
+            encoded_n = urllib.parse.quote(new_n, safe="")
+            if re.search(r"([?&])n=[^&]+", url):
+                url = re.sub(r"([?&])n=[^&]+", rf"\g<1>n={encoded_n}", url)
             else:
                 sep = "&" if "?" in url else "?"
-                url = f"{url}{sep}n={new_n}"
+                url = f"{url}{sep}n={encoded_n}"
     except Exception:
         pass
     return url
 
 
-# ── Signature Deciphering Strategies ──────────────────────────────────────────
+# Legacy pure-Python array cipher
 
 def _node_binary() -> str | None:
     return shutil.which("node")
@@ -203,135 +212,405 @@ def _build_python_cipher(ops: list[dict], name: str = "decipher") -> Callable:
                 s = s[op["start"]:end]
             elif op["op"] == "swap":
                 i, j = op["i"], op["j"]
-                j %= len(s)
-                s[i], s[j] = s[j], s[i]
+                if s:
+                    j %= len(s)
+                    s[i], s[j] = s[j], s[i]
         return "".join(s)
 
     cipher.__name__ = name
     return cipher
 
 
-_NODE_WORKER_SCRIPT = """\
+# Player JS solver (TVHTML5 & Web base.js)
+
+_CIPHER_OBJ_RE = re.compile(
+    r'var\s+([A-Za-z0-9_$]+)\s*=\s*\{'
+    r'(?:[A-Za-z0-9_$]+\s*:\s*function\([^)]*\)\s*\{[^}]+\}\s*,?\s*){3}\}\s*;'
+)
+
+
+def _extract_tv_solver_bundle(js: str) -> str | None:
+    """
+    Extract a self-contained ~13 KB JS bundle for sig + n from tv-player-ias.js
+    (and compatible standalone player bundles).
+    """
+    m_tbl = re.search(
+        r'var\s+([A-Za-z0-9_$]+)\s*=\s*"([^"]*signatureCipher[^"]*)"\.split\("([^"]+)"\)\s*,',
+        js,
+    )
+    if not m_tbl:
+        return None
+
+    tbl_name, tbl_raw, sep = m_tbl.group(1), m_tbl.group(2), m_tbl.group(3)
+    tbl = tbl_raw.split(sep)
+    if "join" not in tbl or "" not in tbl:
+        return None
+    join_idx = tbl.index("join")
+
+    end_m = re.search(r'[A-Za-z0-9_$]+\s*=\s*typeof\s+Object\.create', js[m_tbl.start():])
+    if not end_m:
+        return None
+
+    top_block = re.sub(r',\s*$', ';', js[m_tbl.start():m_tbl.start() + end_m.start()])
+
+    # Declare any external typeof-undefined guards as truthy so the n-solver executes
+    guards = set(
+        re.findall(
+            r'typeof\s+([A-Za-z0-9_$]+)\s*===\s*' + re.escape(tbl_name) + r'\[[A-Za-z0-9_$]+\^\d+\]',
+            top_block,
+        )
+    )
+    guard_decls = "\n".join(f"var {g} = 1;" for g in sorted(guards))
+
+    # Cipher swap/splice/reverse helper object (var ta={...};)
+    ta_m = _CIPHER_OBJ_RE.search(js)
+    if not ta_m:
+        return None
+    ta_code = ta_m.group(0)
+
+    # Signature call expression: e.g. ua(26,8738,Ra(1,3613,g.s))
+    sig_m = re.search(
+        r'([A-Za-z0-9_$]+\(\d+,\d+,[A-Za-z0-9_$]+\(\d+,\d+,([A-Za-z0-9_$]+)\.s\)\))',
+        js,
+    )
+    if not sig_m:
+        return None
+    sig_expr = sig_m.group(1).replace(f"{sig_m.group(2)}.s", "s_in")
+
+    # n-parameter solver inside top_block: fn=function(a,b,c,...){var k=b^a;if(!(a>>1&6))a:{...l[h[k^C1]](h[k^C2])}}
+    pat_n = (
+        r'([A-Za-z0-9_$]+)=function\(a,b,c[^)]*\)\{var\s+([A-Za-z0-9_$]+)=b\^a;\s*'
+        r'if\(!\(a>>1&6\)\)a:\{.*?[A-Za-z0-9_$]+\[' + re.escape(tbl_name)
+        + r'\[\2\^(\d+)\]\]\(' + re.escape(tbl_name) + r'\[\2\^(\d+)\]\)'
+    )
+    nm = re.search(pat_n, top_block, re.DOTALL)
+    n_expr = "n_in"
+    if nm:
+        n_fn_name = nm.group(1)
+        c1 = int(nm.group(3))
+        k_val = c1 ^ join_idx
+        b_val = k_val ^ 1
+        n_expr = f"{n_fn_name}(1, {b_val}, n_in)"
+
+    return (
+        f"{guard_decls}\n"
+        f"{top_block}\n"
+        f"{ta_code}\n"
+        f"function __solveSig(s_in) {{ return s_in ? {sig_expr} : null; }}\n"
+        f"function __solveN(n_in) {{ return n_in ? {n_expr} : null; }}\n"
+    )
+
+
+_VM_SHIM_HEADER = """\
 'use strict';
-const crypto = require('crypto');
-const https = require('https');
-const http = require('http');
+const vm = require('vm');
 const fs = require('fs');
-
-const jsCode = fs.readFileSync(process.argv[2], 'utf-8');
-const sigValue = process.argv[3];
-const cookiesFile = process.argv[4] || '';
-
-function b64decode(s) {
-    try {
-        let s2 = s.replace(/-/g, '+').replace(/_/g, '/');
-        const pad = 4 - (s2.length % 4);
-        if (pad < 4) s2 += '='.repeat(pad);
-        return Buffer.from(s2, 'base64');
-    } catch(e) { return null; }
-}
-
-function isPrintable(buf) {
-    if (buf.length < 8) return false;
-    for (let i = 0; i < buf.length; i++) {
-        const c = buf[i];
-        if ((c >= 32 && c <= 126) || c === 0 || c === 10 || c === 13) continue;
-        return false;
-    }
-    return true;
-}
-
-function aes128ctrDecrypt(encrypted, key) {
-    try {
-        const counter = Buffer.alloc(16, 0);
-        const d = crypto.createDecipheriv('aes-128-ctr', key, counter);
-        d.setAutoPadding(false);
-        const pt = Buffer.concat([d.update(encrypted), d.final()]);
-        const text = pt.toString('utf-8');
-        if (text.length >= 8 && isPrintable(pt)) return text;
-    } catch(e) {}
-    return null;
-}
-
-function tryBase64(sig) {
-    try {
-        let s2 = sig.replace(/\\s/g, '');
-        while (s2.length % 4 !== 0) s2 += '=';
-        s2 = s2.replace(/-/g, '+').replace(/_/g, '/');
-        const decoded = Buffer.from(s2, 'base64');
-        if (decoded.length >= 8 && isPrintable(decoded)) return decoded.toString('utf-8');
-    } catch(e) {}
-    return null;
-}
-
-(function main() {
-    const enc = b64decode(sigValue.replace(/\\s/g, ''));
-    const r1 = tryBase64(sigValue);
-    if (r1) { console.log(r1); process.exit(0); }
-
-    if (typeof PREDEFINED_KEY_B64 !== 'undefined' && PREDEFINED_KEY_B64) {
-        const key = b64decode(PREDEFINED_KEY_B64);
-        if (key && key.length === 16 && enc) {
-            const r = aes128ctrDecrypt(enc, key);
-            if (r) { console.log(r); process.exit(0); }
-        }
-    }
-    process.exit(1);
-})();
+const noop = () => {};
+const el = () => ({style:{}, setAttribute:noop, appendChild:noop, addEventListener:noop, removeEventListener:noop, getElementsByTagName:()=>[], getContext:()=>null, cloneNode:()=>el()});
+const doc = {
+  createElement: el, createElementNS: el, getElementById: ()=>null,
+  getElementsByTagName: ()=>[], querySelector: ()=>null, querySelectorAll: ()=>[],
+  addEventListener: noop, removeEventListener: noop, cookie: '', domain: 'www.youtube.com',
+  location: {href:'https://www.youtube.com/watch?v=dQw4w9WgXcQ', protocol:'https:', host:'www.youtube.com', hostname:'www.youtube.com', pathname:'/watch', search:'?v=dQw4w9WgXcQ'},
+  documentElement: {style:{}},
+};
+const ctx = {
+  window: null, self: null, globalThis: null, top: null, parent: null,
+  document: doc, location: doc.location,
+  navigator: {userAgent:'Mozilla/5.0', language:'en-US', languages:['en-US'], platform:'Linux x86_64', mediaCapabilities:{}},
+  screen: {width:1920, height:1080},
+  performance: {now:()=>Date.now(), timing:{navigationStart:Date.now()}},
+  XMLHttpRequest: function(){ this.open=noop; this.send=noop; this.setRequestHeader=noop; },
+  fetch: ()=>Promise.resolve({ok:false}),
+  setTimeout: ()=>0, clearTimeout: noop, setInterval: ()=>0, clearInterval: noop,
+  requestAnimationFrame: ()=>0, cancelAnimationFrame: noop,
+  addEventListener: noop, removeEventListener: noop,
+  localStorage: {getItem:()=>null, setItem:noop, removeItem:noop},
+  sessionStorage: {getItem:()=>null, setItem:noop, removeItem:noop},
+  URL, URLSearchParams, TextEncoder, TextDecoder, AbortController,
+  console, Math, Date, JSON, Object, Array, String, Number, Boolean, RegExp,
+  Error, TypeError, RangeError, Map, Set, WeakMap, WeakSet, Promise, Symbol,
+  Proxy, Reflect, Uint8Array, Int32Array, ArrayBuffer, DataView,
+  encodeURIComponent, decodeURIComponent, encodeURI, decodeURI, parseInt, parseFloat, isNaN, isFinite,
+};
+ctx.window = ctx; ctx.self = ctx; ctx.globalThis = ctx; ctx.top = ctx; ctx.parent = ctx;
 """
 
 
-class _NodeCipher:
-    """Node.js cryptographic engine wrapper."""
-    def __init__(self, js_code: str, aes_key: bytes | None = None):
-        self._js = js_code
-        self._key = aes_key
-        self._node = _node_binary()
-        if not self._node:
-            raise RuntimeError("Node.js is not available on system.")
+def _extract_web_cipher_ops_via_vm(js: str) -> list[dict[str, Any]] | None:
+    """
+    Extract pure-Python cipher operations (swap/splice/reverse) from modern
+    _yt_player base.js by resolving g.d and the 3-method cipher object in a
+    minimal Node vm sandbox once, then caching in Python.
+    """
+    node_bin = _node_binary()
+    if not node_bin:
+        return None
 
-    def __call__(self, sig: str) -> str:
+    ta_m = re.search(
+        r'var\s+([A-Za-z0-9_$]+)\s*=\s*\{'
+        r'([A-Za-z0-9_$]+):function\([^)]*\)\{([^}]+)\},\s*'
+        r'([A-Za-z0-9_$]+):function\([^)]*\)\{([^}]+)\},\s*'
+        r'([A-Za-z0-9_$]+):function\([^)]*\)\{([^}]+)\}\s*\}\s*;',
+        js,
+    )
+    if not ta_m:
+        return None
+
+    cr_name = ta_m.group(1)
+    method_kinds: dict[str, str] = {}
+    for idx in (2, 4, 6):
+        m_name = ta_m.group(idx)
+        m_body = ta_m.group(idx + 1)
+        if "a[0]=a[b%" in m_body or "a[0]=" in m_body:
+            method_kinds[m_name] = "swap"
+        elif "(0,b)" in m_body:
+            method_kinds[m_name] = "splice"
+        else:
+            method_kinds[m_name] = "reverse"
+
+    # Find cipher function calling Cr[g.d[e^...]]
+    fn_pat = (
+        r'(?:var\s+)?([A-Za-z0-9_$]+)=function\(a,b,c\)\{'
+        r'var\s+([A-Za-z0-9_$]+)=b\^a;.*?'
+        r'(?:let|var)\s+([A-Za-z0-9_$]+)=c\[g\.d\[\2\^(\d+)\]\]\(g\.d\[\2\^(\d+)\]\);'
+        r'((?:' + re.escape(cr_name) + r'\[g\.d\[\2\^\d+\]\]\([^)]+\);?)+)'
+    )
+    fn_m = re.search(fn_pat, js, re.DOTALL)
+    if not fn_m:
+        return None
+
+    split_xor = int(fn_m.group(4))
+    calls_str = fn_m.group(6)
+    call_items = re.findall(
+        re.escape(cr_name) + r'\[g\.d\[[A-Za-z0-9_$]+\^(\d+)\]\]\([^,]+,\s*([^)]+)\)',
+        calls_str,
+    )
+    if not call_items:
+        return None
+
+    # Inject hook right after var Cr={...};
+    pos = ta_m.end()
+    patched = js[:pos] + ";g.__ay_d=g.d;" + js[pos:]
+
+    js_tmp = None
+    try:
+        fd, js_tmp = tempfile.mkstemp(suffix=".js", prefix="ay_base_")
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            fp.write(patched)
+
+        script = (
+            _VM_SHIM_HEADER
+            + f"const code = fs.readFileSync({json.dumps(js_tmp)}, 'utf8');\n"
+            + "try { vm.runInNewContext(code, ctx, {timeout: 4000}); } catch(e) {}\n"
+            + "const d = ctx._yt_player && ctx._yt_player.__ay_d;\n"
+            + "if (!d) process.exit(1);\n"
+            + "process.stdout.write(JSON.stringify(d));\n"
+        )
+        proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, timeout=10)
+        if proc.returncode != 0 or not proc.stdout:
+            return None
+        d_table = json.loads(proc.stdout)
+        if "split" not in d_table:
+            return None
+        e_val = split_xor ^ d_table.index("split")
+
+        ops: list[dict[str, Any]] = []
+        for prop_xor_s, arg_expr in call_items:
+            prop_name = d_table[int(prop_xor_s) ^ e_val]
+            kind = method_kinds.get(prop_name)
+            arg_expr = arg_expr.strip()
+            if "^" in arg_expr:
+                arg_val = int(arg_expr.split("^", 1)[1]) ^ e_val
+            else:
+                arg_val = int(arg_expr)
+            if kind == "swap":
+                ops.append({"op": "swap", "i": 0, "j": arg_val})
+            elif kind == "splice":
+                ops.append({"op": "splice", "n": arg_val})
+            elif kind == "reverse":
+                ops.append({"op": "reverse"})
+        return ops or None
+    except Exception:
+        return None
+    finally:
+        if js_tmp:
+            try:
+                os.unlink(js_tmp)
+            except OSError:
+                pass
+
+
+class _PlayerSolver:
+    """Cached cipher + n-parameter solver for a specific player JS revision."""
+
+    def __init__(self, js_code: str, aes_key: bytes | None = None):
+        self.js_hash = hashlib.sha256(js_code.encode("utf-8", "replace")).hexdigest()[:16]
+        self.aes_key = aes_key
+        self._node = _node_binary()
+        self._tv_bundle_path: str | None = None
+        self._py_sig_fn: Callable[[str], str] | None = None
+
+        # 1. Legacy pure-Python ops
+        ops, var_name = _extract_ops(js_code)
+        if ops:
+            self._py_sig_fn = _build_python_cipher(ops, var_name or "decipher")
+            return
+
+        # TV player bundle (solves both sig and n)
+        tv_bundle = _extract_tv_solver_bundle(js_code)
+        if tv_bundle and self._node:
+            try:
+                os.makedirs(_CACHE_DIR, exist_ok=True)
+                bundle_file = _CACHE_DIR / f"tv_solver_{self.js_hash}.js"
+                if not bundle_file.is_file():
+                    bundle_file.write_text(tv_bundle, encoding="utf-8")
+                self._tv_bundle_path = str(bundle_file)
+                return
+            except OSError:
+                pass
+
+        # Web base.js ops resolved via one-time vm d-table lookup
+        if self._node:
+            web_ops = _extract_web_cipher_ops_via_vm(js_code)
+            if web_ops:
+                self._py_sig_fn = _build_python_cipher(web_ops, "web_decipher")
+
+    @property
+    def can_solve(self) -> bool:
+        return bool(self._tv_bundle_path or self._py_sig_fn)
+
+    def solve_batch(self, pairs: list[tuple[str | None, str | None]]) -> list[tuple[str | None, str | None]]:
+        """Solve a list of (sig, n) tuples in a single pass."""
+        if not pairs:
+            return []
+
+        if self._tv_bundle_path and self._node:
+            unique_s = sorted({s for s, _ in pairs if s})
+            unique_n = sorted({n for _, n in pairs if n})
+            runner = (
+                "const fs = require('fs');\n"
+                f"const code = fs.readFileSync({json.dumps(self._tv_bundle_path)}, 'utf8');\n"
+                "eval(code);\n"
+                "const inp = JSON.parse(fs.readFileSync(0, 'utf8'));\n"
+                "const sMap = {}, nMap = {};\n"
+                "for (const s of inp.s) { try { sMap[s] = __solveSig(s); } catch(e) { sMap[s] = null; } }\n"
+                "for (const n of inp.n) { try { nMap[n] = __solveN(n); } catch(e) { nMap[n] = null; } }\n"
+                "process.stdout.write(JSON.stringify({sMap, nMap}));\n"
+            )
+            try:
+                proc = subprocess.run(
+                    [self._node, "-e", runner],
+                    input=json.dumps({"s": unique_s, "n": unique_n}),
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                if proc.returncode == 0 and proc.stdout:
+                    out = json.loads(proc.stdout)
+                    s_map = out.get("sMap", {})
+                    n_map = out.get("nMap", {})
+                    return [
+                        (s_map.get(s) if s else None, n_map.get(n) if n else None)
+                        for s, n in pairs
+                    ]
+            except Exception:
+                pass
+
+        if self._py_sig_fn:
+            return [
+                (self._py_sig_fn(s) if s else None, n)
+                for s, n in pairs
+            ]
+
+        return [(None, n) for _, n in pairs]
+
+    def solve_sig(self, sig: str) -> str:
         b64_res = _try_base64_sig(sig)
+        if b64_res and b64_res.startswith("AE"):
+            return b64_res
+        res_s, _ = self.solve_batch([(sig, None)])[0]
+        if res_s:
+            return res_s
         if b64_res:
             return b64_res
-
-        js_tmp = None
-        worker_tmp = None
-        try:
-            fd, js_tmp = tempfile.mkstemp(suffix=".js", prefix="yt_js_")
-            with os.fdopen(fd, "w") as f:
-                f.write(self._js)
-
-            worker_code = _NODE_WORKER_SCRIPT
-            if self._key:
-                k_b64 = base64.b64encode(self._key).decode()
-                worker_code = f"const PREDEFINED_KEY_B64 = '{k_b64}';\n" + worker_code
-
-            fd2, worker_tmp = tempfile.mkstemp(suffix=".js", prefix="yt_worker_")
-            with os.fdopen(fd2, "w") as f:
-                f.write(worker_code)
-
-            proc = subprocess.run(
-                [self._node, worker_tmp, js_tmp, sig],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-            if proc.returncode == 0:
-                res = proc.stdout.strip()
-                if len(res) >= 8:
-                    return res
-        except Exception:
-            pass
-        finally:
-            for p in (js_tmp, worker_tmp):
-                if p:
-                    try:
-                        os.unlink(p)
-                    except OSError:
-                        pass
-
         raise RuntimeError("Could not decipher signature with current player cipher.")
+
+    def solve_n(self, n_val: str) -> str:
+        _, res_n = self.solve_batch([(None, n_val)])[0]
+        return res_n or n_val
+
+
+def _get_solver(js_code: str, aes_key: bytes | None = None) -> _PlayerSolver:
+    h = hashlib.sha256(js_code.encode("utf-8", "replace")).hexdigest()[:16]
+    solver = _SOLVER_MEM_CACHE.get(h)
+    if solver is None:
+        solver = _PlayerSolver(js_code, aes_key=aes_key)
+        if solver.can_solve:
+            _SOLVER_MEM_CACHE[h] = solver
+    return solver
+
+
+def solve_formats(all_formats: list[dict], js_code: str | None, aes_key: bytes | None = None) -> list[dict]:
+    """
+    Resolve all signatureCipher and n-parameter throttled URLs in a single batch.
+    Modifies format dicts in place (setting ``fmt['url']``) and returns ``all_formats``.
+    """
+    solver = _get_solver(js_code, aes_key=aes_key) if js_code else None
+
+    parsed_entries: list[tuple[dict, str, str, str, str]] = []
+    pairs: list[tuple[str | None, str | None]] = []
+
+    for fmt in all_formats:
+        raw_cipher = fmt.get("signatureCipher") or fmt.get("cipher")
+        if raw_cipher:
+            parts = decode_signature_cipher(raw_cipher)
+            base_url = parts.get("url", "")
+            s_val = parts.get("s", "") or None
+            sp = parts.get("sp", "sig") or "sig"
+        else:
+            base_url = fmt.get("url", "")
+            s_val = fmt.get("s") or None
+            sp = fmt.get("sp", "sig") or "sig"
+
+        n_val = None
+        if base_url:
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(base_url).query)
+            n_val = q.get("n", [None])[0]
+
+        parsed_entries.append((fmt, base_url, sp, s_val or "", n_val or ""))
+        if s_val or n_val:
+            pairs.append((s_val, n_val))
+
+    solved_map: dict[tuple[str, str], tuple[str | None, str | None]] = {}
+    if solver and solver.can_solve and pairs:
+        solved_list = solver.solve_batch(pairs)
+        for pair, solved in zip(pairs, solved_list):
+            solved_map[(pair[0] or "", pair[1] or "")] = solved
+
+    for fmt, base_url, sp, s_val, n_val in parsed_entries:
+        if not base_url:
+            continue
+        solved_s, solved_n = solved_map.get((s_val, n_val), (None, None))
+        url = base_url
+        if solved_n and solved_n != n_val:
+            encoded_n = urllib.parse.quote(solved_n, safe="")
+            if re.search(r"([?&])n=[^&]+", url):
+                url = re.sub(r"([?&])n=[^&]+", rf"\g<1>n={encoded_n}", url)
+            else:
+                sep = "&" if "?" in url else "?"
+                url = f"{url}{sep}n={encoded_n}"
+        if s_val:
+            final_sig = solved_s or s_val
+            sep = "&" if "?" in url else "?"
+            url = f"{url}{sep}{sp}={urllib.parse.quote(final_sig, safe='')}"
+        fmt["url"] = url
+        fmt.pop("signatureCipher", None)
+        fmt.pop("cipher", None)
+        fmt.pop("s", None)
+        fmt.pop("sp", None)
+
+    return all_formats
 
 
 def extract_key(js: str = "", html: str | None = None) -> bytes | None:
@@ -353,24 +632,18 @@ def extract_key(js: str = "", html: str | None = None) -> bytes | None:
 
 
 def extract_cipher_function(js: str, aes_key: bytes | None = None) -> Callable | None:
-    """Extract callable decipher function from player JavaScript."""
-    ops, var_name = _extract_ops(js)
-    if ops:
-        return _build_python_cipher(ops, var_name or "decipher")
-
-    if _node_binary():
-        try:
-            return _NodeCipher(js, aes_key=aes_key)
-        except Exception:
-            pass
+    """Extract callable signature decipher function from player JavaScript."""
+    solver = _get_solver(js, aes_key=aes_key)
+    if solver.can_solve:
+        return solver.solve_sig
     return None
 
 
 def extract_n_function(js: str) -> Callable | None:
-    """Extract n-parameter transformation function."""
-    ops, _ = _extract_ops(js)
-    if ops:
-        return _build_python_cipher(ops, "n_transform")
+    """Extract n-parameter transformation function from player JavaScript."""
+    solver = _get_solver(js)
+    if solver._tv_bundle_path and solver._node:
+        return solver.solve_n
     return None
 
 

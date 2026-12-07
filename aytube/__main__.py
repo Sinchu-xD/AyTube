@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-aytube CLI — Command-line interface for YouTube stream extraction and downloading.
+aytube CLI - Command-line tool for YouTube stream URLs and downloads.
 
 Usage:
     aytube "URL"                        # download best quality
@@ -58,7 +58,7 @@ def _is_url(s: str) -> bool:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="aytube",
-        description="aytube — High-performance YouTube stream extractor and downloader",
+        description="aytube - YouTube stream extractor and downloader",
     )
     p.add_argument(
         "command",
@@ -92,7 +92,7 @@ def main():
     cmd = args.command
     url = args.url
 
-    # Intelligent dispatch when command is omitted
+    # Dispatch based on whether the first arg looks like a URL or query
     if not cmd:
         if url and _is_url(url):
             cmd = "download"
@@ -180,7 +180,7 @@ def _handle_list(url: str, args: argparse.Namespace):
         return
 
     print(f"{'#':>3}  {'ITAG':>5}  {'RES':>8}  {'FPS':>4}  {'SIZE':>10}  {'CODEC'}")
-    print("─" * 60)
+    print("-" * 60)
     for i, f in enumerate(fmts, 1):
         res = f.get("quality") or f.get("resolution") or "audio"
         fps = str(f.get("fps") or "-")
@@ -194,7 +194,7 @@ def _handle_list(url: str, args: argparse.Namespace):
 
 def _handle_download(url: str, args: argparse.Namespace):
     if not args.quiet:
-        print(f"↓ Fetching {url} ({_target_quality(args)})...")
+        print(f"Fetching {url} ({_target_quality(args)})...")
     path = download(
         url,
         output=args.output,
@@ -205,7 +205,7 @@ def _handle_download(url: str, args: argparse.Namespace):
         quiet=args.quiet,
     )
     if not args.quiet:
-        print(f"✓ Saved to: {path}")
+        print(f"Saved to: {path}")
 
 
 def _handle_resume(url: str, args: argparse.Namespace):
@@ -220,7 +220,7 @@ def _handle_resume(url: str, args: argparse.Namespace):
         quiet=args.quiet,
     )
     if not args.quiet:
-        print(f"✓ Saved to: {path}")
+        print(f"Saved to: {path}")
 
 
 def _handle_info(url: str, args: argparse.Namespace):
@@ -269,7 +269,7 @@ def _handle_thumb(url: str, args: argparse.Namespace):
     vid = extract_video_id(url) or url
     path = download_thumbnail(vid, output=args.output, cookies_file=args.cookies, proxy=args.proxy)
     if not args.quiet:
-        print(f"✓ Saved thumbnail to: {path}")
+        print(f"Saved thumbnail to: {path}")
 
 
 def _handle_chapters(url: str, args: argparse.Namespace):

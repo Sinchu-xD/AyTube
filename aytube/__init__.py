@@ -1,12 +1,10 @@
 """
-aytube - Python YouTube stream extractor and downloader.
-
-Zero third-party dependencies, standard-library based, high-performance streaming.
+aytube - Python YouTube stream extractor and downloader (stdlib only).
 """
 
 from __future__ import annotations
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 __author__ = "ABHISHEK THAKUR"
 __email__ = "abhiyanshicreation@gmail.com"
 __license__ = "MIT"

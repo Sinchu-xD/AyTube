@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 250" width="920" height="250" role="img" aria-label="AyTube Banner">
+  <defs>
+    <linearGradient id="heroBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#09090b"/>
+      <stop offset="55%" stop-color="#130d12"/>
+      <stop offset="100%" stop-color="#1f1116"/>
+    </linearGradient>
+    <radialGradient id="glowRed" cx="18%" cy="40%" r="48%">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ef4444" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowAmber" cx="86%" cy="62%" r="45%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ef4444"/>
+      <stop offset="55%" stop-color="#fb7185"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="pillBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#18181b" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#09090b" stop-opacity="0.95"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#ffffff" stroke-width="0.6" opacity="0.04"/>
+    </pattern>
+  </defs>
+
+  <rect x="2" y="2" width="916" height="246" rx="22" fill="url(#heroBg)" stroke="url(#accentGrad)" stroke-width="2"/>
+  <rect x="2" y="2" width="916" height="246" rx="22" fill="url(#grid)"/>
+  <rect x="2" y="2" width="916" height="246" rx="22" fill="url(#glowRed)"/>
+  <rect x="2" y="2" width="916" height="246" rx="22" fill="url(#glowAmber)"/>
+
+  <!-- Decorative stream chunk bars on right -->
+  <g opacity="0.18" fill="url(#accentGrad)">
+    <rect x="700" y="42" width="180" height="8" rx="4"/>
+    <rect x="735" y="60" width="145" height="8" rx="4"/>
+    <rect x="680" y="78" width="200" height="8" rx="4"/>
+    <rect x="755" y="96" width="125" height="8" rx="4"/>
+    <rect x="715" y="114" width="165" height="8" rx="4"/>
+    <rect x="770" y="132" width="110" height="8" rx="4"/>
+  </g>
+
+  <!-- Emblem -->
+  <g transform="translate(36, 44)">
+    <rect x="0" y="0" width="112" height="112" rx="26" fill="#09090b" stroke="url(#accentGrad)" stroke-width="2.5"/>
+    <path d="M18 36 C11 47, 11 65, 18 76" fill="none" stroke="#ef4444" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
+    <path d="M94 36 C101 47, 101 65, 94 76" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
+    <rect x="25" y="28" width="62" height="42" rx="12" fill="url(#accentGrad)"/>
+    <polygon points="49,39 49,59 67,49" fill="#09090b"/>
+    <path d="M37 83 H75" stroke="#f4f4f5" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M56 73 V81 M51 77 L56 82 L61 77" fill="none" stroke="#f59e0b" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Title & Tagline -->
+  <text x="172" y="86" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="46" font-weight="800" fill="#fafafa" letter-spacing="-0.8">
+    AyTube <tspan font-size="20" font-weight="700" fill="#fb7185">v2.2.1</tspan>
+  </text>
+  <text x="172" y="118" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="16.5" font-weight="500" fill="#e4e4e7">
+    Pure-Stdlib YouTube Stream Extractor &amp; Range Downloader
+  </text>
+  <text x="172" y="144" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#a1a1aa">
+    TVHTML5 + SAPISIDHASH · Bounded 2 MB Range Downloads · 4K/1080p FFmpeg Mux · Cookie Auto-Discovery
+  </text>
+
+  <!-- Metric Pills -->
+  <g transform="translate(172, 174)">
+    <rect x="0" y="0" width="166" height="44" rx="10" fill="url(#pillBg)" stroke="#ef4444" stroke-opacity="0.5"/>
+    <text x="83" y="17" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="9.5" font-weight="700" fill="#f87171" letter-spacing="0.5">PYTHON DEPS</text>
+    <text x="83" y="34" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#ffffff">0 (Stdlib Only)</text>
+
+    <rect x="178" y="0" width="172" height="44" rx="10" fill="url(#pillBg)" stroke="#fb7185" stroke-opacity="0.5"/>
+    <text x="264" y="17" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="9.5" font-weight="700" fill="#fda4af" letter-spacing="0.5">RANGE STREAMING</text>
+    <text x="264" y="34" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#ffffff">2 MB Chunks · Fast</text>
+
+    <rect x="362" y="0" width="172" height="44" rx="10" fill="url(#pillBg)" stroke="#f59e0b" stroke-opacity="0.5"/>
+    <text x="448" y="17" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="9.5" font-weight="700" fill="#fbbf24" letter-spacing="0.5">VIDEO &amp; AUDIO</text>
+    <text x="448" y="34" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#ffffff">4K · 1080p · Opus</text>
+
+    <rect x="546" y="0" width="168" height="44" rx="10" fill="url(#pillBg)" stroke="#34d399" stroke-opacity="0.5"/>
+    <text x="630" y="17" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="9.5" font-weight="700" fill="#34d399" letter-spacing="0.5">CLI &amp; EXTENSION</text>
+    <text x="630" y="34" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" fill="#ffffff">13 Commands · ZIP</text>
+  </g>
+</svg>

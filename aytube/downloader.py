@@ -1,16 +1,14 @@
 """
-aytube.downloader - Chunked downloads, range-resumption, ffmpeg muxing, and batching.
+aytube.downloader - Chunked Range downloads, range-resumption, ffmpeg muxing, and batching.
 """
 
 from __future__ import annotations
 
-import http.cookiejar
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -18,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from .stream import StreamResult
-from .utils import build_opener, find_cookies_path, safe_filename, show_progress
+from .utils import build_opener, find_cookies_path, load_cookie_data, safe_filename, show_progress
 
 _STREAM_HEADERS = {
     "User-Agent": (
@@ -35,10 +33,21 @@ _STREAM_HEADERS = {
     "Sec-Fetch-Site": "cross-site",
 }
 
+# Bounded HTTP Range size (2 MB) bypasses YouTube's un-ranged stream throttling
+_DEFAULT_RANGE_CHUNK = 2 * 1024 * 1024
+
 
 def get_file_size(path: str) -> int:
     """Return file size in bytes if file exists, else 0."""
     return os.path.getsize(path) if os.path.isfile(path) else 0
+
+
+def _build_stream_headers(cookies_file: str | None) -> dict[str, str]:
+    headers = dict(_STREAM_HEADERS)
+    cookie_hdr, _, _ = load_cookie_data(cookies_file)
+    if cookie_hdr:
+        headers["Cookie"] = cookie_hdr
+    return headers
 
 
 def download(
@@ -107,69 +116,140 @@ def download(
     )
 
 
-def download_with_resume(
+def _download_ranged(
     url: str,
     output: str,
-    cookies_file: str | None = None,
-    proxy: str | None = None,
-    timeout: int = 60,
-    chunk_size: int = 1048576,  # 1 MB
-    title: str = "",
-    quiet: bool = False,
+    *,
+    cookies_file: str | None,
+    proxy: str | None,
+    timeout: int,
+    chunk_size: int,
+    known_size: int,
+    resume_existing: bool,
+    title: str,
+    quiet: bool,
 ) -> str:
-    """
-    Download with HTTP Range header continuation for interrupted transfers.
-    """
+    """Download using bounded HTTP Range chunks for full CDN throughput and resumability."""
     cf = find_cookies_path(cookies_file)
     opener = build_opener(cf, proxy)
+    base_headers = _build_stream_headers(cf)
 
-    headers = dict(_STREAM_HEADERS)
-    if cf and os.path.isfile(cf):
-        try:
-            cj = http.cookiejar.MozillaCookieJar()
-            cj.load(cf, ignore_discard=True, ignore_expires=True)
-            pairs = [f"{c.name}={c.value}" for c in cj if c.value]
-            if pairs:
-                headers["Cookie"] = "; ".join(pairs)
-        except Exception:
-            pass
+    existing_size = get_file_size(output) if resume_existing else 0
+    if known_size > 0 and existing_size >= known_size:
+        if not quiet:
+            print(f"  File is already complete: {output}")
+        return output
 
-    existing_size = get_file_size(output)
     mode = "ab" if existing_size > 0 else "wb"
+    pos = existing_size
+    total_size = known_size
+    range_step = max(chunk_size, _DEFAULT_RANGE_CHUNK)
 
-    if existing_size > 0:
-        headers["Range"] = f"bytes={existing_size}-"
+    with open(output, mode) as fp:
+        while True:
+            end = (pos + range_step - 1) if total_size <= 0 else min(pos + range_step - 1, total_size - 1)
+            headers = dict(base_headers)
+            headers["Range"] = f"bytes={pos}-{end}"
 
-    req = urllib.request.Request(url, headers=headers)
-    try:
-        resp = opener.open(req, timeout=timeout)
-        content_len = int(resp.headers.get("Content-Length", 0))
-        total_size = existing_size + content_len
-
-        with open(output, mode) as f:
-            downloaded = existing_size
-            while True:
-                chunk = resp.read(chunk_size)
-                if not chunk:
+            resp = None
+            for attempt in range(3):
+                try:
+                    req = urllib.request.Request(url, headers=headers)
+                    resp = opener.open(req, timeout=timeout)
                     break
-                f.write(chunk)
-                downloaded += len(chunk)
-                if not quiet:
-                    show_progress(downloaded, total_size, title)
-        resp.close()
-    except urllib.error.HTTPError as exc:
-        if exc.code == 416:
-            # File already fully completed
-            if not quiet:
-                print(f"  File is already complete: {output}")
-            return output
-        raise
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 416:
+                        if not quiet:
+                            print(f"\n  File is already complete: {output}")
+                        return output
+                    if exc.code == 403 and "googlevideo.com" in url and attempt < 2:
+                        time.sleep(2.8 if attempt == 0 else 2.6)
+                        continue
+                    if exc.code in (500, 502, 503, 504) and attempt < 2:
+                        time.sleep(1.0 * (attempt + 1))
+                        continue
+                    raise
+                except urllib.error.URLError:
+                    if attempt < 2:
+                        time.sleep(1.0 * (attempt + 1))
+                        continue
+                    raise
+
+            assert resp is not None
+            try:
+                status = resp.getcode()
+                cr = resp.headers.get("Content-Range", "")
+                if "/" in cr:
+                    try:
+                        total_size = int(cr.split("/")[-1])
+                    except ValueError:
+                        pass
+                elif total_size <= 0:
+                    cl = int(resp.headers.get("Content-Length", 0) or 0)
+                    if cl > 0 and status == 200:
+                        total_size = cl
+
+                if status == 200 and pos > 0:
+                    # Server ignored Range and replayed from byte 0
+                    to_skip = pos
+                    while to_skip > 0:
+                        discard = resp.read(min(65536, to_skip))
+                        if not discard:
+                            break
+                        to_skip -= len(discard)
+
+                bytes_this_req = 0
+                while True:
+                    buf = resp.read(65536)
+                    if not buf:
+                        break
+                    fp.write(buf)
+                    bytes_this_req += len(buf)
+                    pos += len(buf)
+                    if not quiet:
+                        show_progress(pos, total_size, title)
+            finally:
+                resp.close()
+
+            if status == 200:
+                break
+            if total_size > 0 and pos >= total_size:
+                break
+            if bytes_this_req == 0:
+                break
 
     if not quiet:
         sys.stdout.write("\n")
         sys.stdout.flush()
 
     return output
+
+
+def download_with_resume(
+    url: str,
+    output: str,
+    cookies_file: str | None = None,
+    proxy: str | None = None,
+    timeout: int = 60,
+    chunk_size: int = _DEFAULT_RANGE_CHUNK,
+    title: str = "",
+    quiet: bool = False,
+) -> str:
+    """
+    Download with bounded HTTP Range requests for full speed and interrupted transfer continuation.
+    """
+    return _download_ranged(
+        url,
+        output,
+        cookies_file=cookies_file,
+        proxy=proxy,
+        timeout=timeout,
+        chunk_size=chunk_size,
+        known_size=0,
+        resume_existing=True,
+        title=title,
+        quiet=quiet,
+    )
 
 
 def _download_file(
@@ -182,42 +262,18 @@ def _download_file(
     title: str = "",
     quiet: bool = False,
 ) -> str:
-    cf = find_cookies_path(cookies_file)
-    opener = build_opener(cf, proxy)
-    headers = dict(_STREAM_HEADERS)
-
-    if cf and os.path.isfile(cf):
-        try:
-            cj = http.cookiejar.MozillaCookieJar()
-            cj.load(cf, ignore_discard=True, ignore_expires=True)
-            pairs = [f"{c.name}={c.value}" for c in cj if c.value]
-            if pairs:
-                headers["Cookie"] = "; ".join(pairs)
-        except Exception:
-            pass
-
-    req = urllib.request.Request(url, headers=headers)
-    resp = opener.open(req, timeout=timeout)
-    total_size = int(resp.headers.get("Content-Length", size or 0))
-
-    with open(output, "wb") as f:
-        downloaded = 0
-        chunk_size = 1048576
-        while True:
-            chunk = resp.read(chunk_size)
-            if not chunk:
-                break
-            f.write(chunk)
-            downloaded += len(chunk)
-            if not quiet:
-                show_progress(downloaded, total_size, title)
-    resp.close()
-
-    if not quiet:
-        sys.stdout.write("\n")
-        sys.stdout.flush()
-
-    return output
+    return _download_ranged(
+        url,
+        output,
+        cookies_file=cookies_file,
+        proxy=proxy,
+        timeout=timeout,
+        chunk_size=_DEFAULT_RANGE_CHUNK,
+        known_size=size,
+        resume_existing=False,
+        title=title,
+        quiet=quiet,
+    )
 
 
 def _download_and_mux(
@@ -235,7 +291,7 @@ def _download_and_mux(
         raise RuntimeError("ffmpeg is required to mux separate video and audio streams.")
 
     if not quiet:
-        print(f"Resolving accompanying high-bitrate audio stream...")
+        print("Resolving accompanying high-bitrate audio stream...")
 
     audio_res = get_stream_url(
         f"https://www.youtube.com/watch?v={result.video_id}",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Batch extraction and downloading example using aytube.
+Batch extraction and concurrent download example.
 """
 
 from aytube import batch_download, get_stream_url
