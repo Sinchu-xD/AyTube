@@ -13,6 +13,7 @@ import re
 import socket
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -268,6 +269,137 @@ def build_opener(cookies_file: str | None = None, proxy: str | None = None) -> u
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
 
     return urllib.request.build_opener(*handlers)
+
+
+_TLS_CTX = ssl.create_default_context()
+_THREAD_CONNS = threading.local()
+
+
+def _get_thread_pool() -> dict[tuple[str, str], http.client.HTTPConnection]:
+    pool = getattr(_THREAD_CONNS, "conns", None)
+    if pool is None:
+        pool = {}
+        _THREAD_CONNS.conns = pool
+    return pool
+
+
+def _close_thread_conn(key: tuple[str, str]) -> None:
+    pool = _get_thread_pool()
+    conn = pool.pop(key, None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def close_http_connections() -> None:
+    """Close keep-alive HTTP connections cached on the current thread."""
+    pool = getattr(_THREAD_CONNS, "conns", None)
+    if not pool:
+        return
+    for conn in list(pool.values()):
+        try:
+            conn.close()
+        except Exception:
+            pass
+    pool.clear()
+
+
+def http_request(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+    cookies_file: str | None = None,
+    proxy: str | None = None,
+    timeout: int = 30,
+) -> tuple[int, dict[str, str], bytes]:
+    """
+    Perform an HTTP/HTTPS request using per-thread IPv4 keep-alive connections
+    when no proxy is configured, with automatic reconnect on stale sockets.
+    """
+    req_headers = dict(headers or {})
+
+    if proxy:
+        opener = build_opener(cookies_file, proxy)
+        req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
+        with opener.open(req, timeout=timeout) as resp:
+            status = resp.getcode()
+            resp_hdrs = {k.lower(): v for k, v in resp.headers.items()}
+            payload = resp.read()
+        return status, resp_hdrs, payload
+
+    current_url = url
+    current_method = method
+    current_body = body
+
+    for _redirect in range(4):
+        parsed = urllib.parse.urlparse(current_url)
+        scheme = parsed.scheme.lower()
+        netloc = parsed.netloc
+        path = parsed.path or "/"
+        if parsed.query:
+            path = f"{path}?{parsed.query}"
+
+        key = (scheme, netloc)
+        pool = _get_thread_pool()
+
+        send_headers = dict(req_headers)
+        send_headers.setdefault("Connection", "keep-alive")
+
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            conn = pool.get(key)
+            if conn is None or conn.sock is None:
+                if conn is not None:
+                    _close_thread_conn(key)
+                if scheme == "https":
+                    conn = _IPv4HTTPSConnection(netloc, timeout=timeout, context=_TLS_CTX)
+                else:
+                    conn = _IPv4HTTPConnection(netloc, timeout=timeout)
+                pool[key] = conn
+            else:
+                conn.timeout = timeout
+
+            try:
+                conn.request(current_method, path, body=current_body, headers=send_headers)
+                resp = conn.getresponse()
+                status = resp.status
+                resp_hdrs = {k.lower(): v for k, v in resp.getheaders()}
+                payload = resp.read()
+                if resp.will_close or resp_hdrs.get("connection", "").lower() == "close":
+                    _close_thread_conn(key)
+                break
+            except (http.client.HTTPException, OSError) as exc:
+                last_exc = exc
+                _close_thread_conn(key)
+                if attempt == 0:
+                    continue
+                # Fallback to fresh urllib opener on second failure
+                opener = build_opener(cookies_file, proxy)
+                req = urllib.request.Request(
+                    current_url, data=current_body, headers=req_headers, method=current_method
+                )
+                with opener.open(req, timeout=timeout) as uresp:
+                    return uresp.getcode(), {k.lower(): v for k, v in uresp.headers.items()}, uresp.read()
+        else:
+            if last_exc:
+                raise last_exc
+
+        if status in (301, 302, 303, 307, 308) and resp_hdrs.get("location"):
+            current_url = urllib.parse.urljoin(current_url, resp_hdrs["location"])
+            if status in (301, 302, 303) and current_method == "POST":
+                current_method = "GET"
+                current_body = None
+            continue
+
+        if status >= 400:
+            raise urllib.error.HTTPError(current_url, status, "", resp_hdrs, None)
+        return status, resp_hdrs, payload
+
+    raise RuntimeError(f"Too many redirects fetching {url}")
 
 
 def detect_bot_challenge(html: str) -> bool:

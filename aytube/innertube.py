@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from .utils import build_opener, build_sapisidhash, load_cookie_data
+from .utils import build_sapisidhash, http_request, load_cookie_data
 
 _INNERTUBE_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
 _BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
@@ -140,25 +140,30 @@ def get_tv_player_context(
         except Exception:
             pass
 
-    opener = build_opener(cookies_file, proxy)
     cookie_hdr, _, _ = load_cookie_data(cookies_file)
     tv_hdrs = {"User-Agent": _TV_USER_AGENT}
     if cookie_hdr:
         tv_hdrs["Cookie"] = cookie_hdr
 
     try:
-        req = urllib.request.Request(f"{_YT_ORIGIN}/tv", headers=tv_hdrs)
-        with opener.open(req, timeout=timeout) as resp:
-            tv_html = resp.read().decode("utf-8", errors="replace")
+        _, _, tv_raw = http_request(
+            f"{_YT_ORIGIN}/tv", headers=tv_hdrs, cookies_file=cookies_file, proxy=proxy, timeout=timeout
+        )
+        tv_html = tv_raw.decode("utf-8", errors="replace")
 
         m_js = re.search(r'"jsUrl"\s*:\s*"([^"]+)"', tv_html)
         if not m_js:
             return None
         js_path = m_js.group(1)
 
-        req2 = urllib.request.Request(f"{_YT_ORIGIN}{js_path}", headers={"User-Agent": _TV_USER_AGENT})
-        with opener.open(req2, timeout=timeout) as resp2:
-            js_code = resp2.read().decode("utf-8", errors="replace")
+        _, _, js_raw = http_request(
+            f"{_YT_ORIGIN}{js_path}",
+            headers={"User-Agent": _TV_USER_AGENT},
+            cookies_file=cookies_file,
+            proxy=proxy,
+            timeout=timeout,
+        )
+        js_code = js_raw.decode("utf-8", errors="replace")
 
         m_sts = re.search(r"signatureTimestamp:(\d+)", js_code)
         if not m_sts:
@@ -222,7 +227,6 @@ def fetch_player_response_with_js(
             CLIENT_PROFILES["WEB"],
         ]
 
-    opener = build_opener(cookies_file, proxy)
     last_response: dict = {}
 
     for profile in profiles:
@@ -270,11 +274,18 @@ def fetch_player_response_with_js(
             headers["X-PoToken"] = po_token
 
         data = json.dumps(body).encode("utf-8")
-        req = urllib.request.Request(_INNERTUBE_URL, data=data, headers=headers, method="POST")
 
         try:
-            with opener.open(req, timeout=timeout) as resp:
-                response_data = json.loads(resp.read().decode("utf-8"))
+            _, _, raw = http_request(
+                _INNERTUBE_URL,
+                method="POST",
+                headers=headers,
+                body=data,
+                cookies_file=cookies_file,
+                proxy=proxy,
+                timeout=timeout,
+            )
+            response_data = json.loads(raw.decode("utf-8"))
             last_response = response_data
             if _has_formats(response_data):
                 return response_data, player_js
@@ -286,11 +297,16 @@ def fetch_player_response_with_js(
                 if tv_ctx:
                     player_js = tv_ctx["js_code"]
                     body["playbackContext"]["contentPlaybackContext"]["signatureTimestamp"] = int(tv_ctx["sts"])
-                    req2 = urllib.request.Request(
-                        _INNERTUBE_URL, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST"
+                    _, _, raw2 = http_request(
+                        _INNERTUBE_URL,
+                        method="POST",
+                        headers=headers,
+                        body=json.dumps(body).encode("utf-8"),
+                        cookies_file=cookies_file,
+                        proxy=proxy,
+                        timeout=timeout,
                     )
-                    with opener.open(req2, timeout=timeout) as resp2:
-                        response_data = json.loads(resp2.read().decode("utf-8"))
+                    response_data = json.loads(raw2.decode("utf-8"))
                     last_response = response_data
                     if _has_formats(response_data):
                         return response_data, player_js
@@ -401,7 +417,6 @@ def fetch_playlist(
     clean_id = playlist_id.replace("VL", "")
     browse_id = f"VL{clean_id}"
 
-    opener = build_opener(cookies_file, proxy)
     headers = _build_api_headers(
         cookies_file,
         user_agent=_WEB_USER_AGENT,
@@ -416,9 +431,16 @@ def fetch_playlist(
     }
 
     try:
-        req = urllib.request.Request(_BROWSE_URL, data=json.dumps(body).encode("utf-8"), headers=headers)
-        with opener.open(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        _, _, raw = http_request(
+            _BROWSE_URL,
+            method="POST",
+            headers=headers,
+            body=json.dumps(body).encode("utf-8"),
+            cookies_file=cookies_file,
+            proxy=proxy,
+            timeout=timeout,
+        )
+        data = json.loads(raw.decode("utf-8"))
     except Exception:
         return []
 
@@ -470,7 +492,6 @@ def fetch_related(
     Fetch related/recommended videos for a given video ID via Innertube next API.
     Supports modern lockupViewModel and classic compactVideoRenderer payloads.
     """
-    opener = build_opener(cookies_file, proxy)
     headers = _build_api_headers(
         cookies_file,
         user_agent=_WEB_USER_AGENT,
@@ -484,9 +505,16 @@ def fetch_related(
     }
 
     try:
-        req = urllib.request.Request(_NEXT_URL, data=json.dumps(body).encode("utf-8"), headers=headers)
-        with opener.open(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        _, _, raw = http_request(
+            _NEXT_URL,
+            method="POST",
+            headers=headers,
+            body=json.dumps(body).encode("utf-8"),
+            cookies_file=cookies_file,
+            proxy=proxy,
+            timeout=timeout,
+        )
+        data = json.loads(raw.decode("utf-8"))
     except Exception:
         return []
 
@@ -617,14 +645,13 @@ def _find_channel(obj: dict) -> str:
 def is_available() -> bool:
     """Test if Innertube endpoint is accessible."""
     try:
-        opener = build_opener()
-        req = urllib.request.Request(
+        status, _, _ = http_request(
             _INNERTUBE_URL,
-            data=json.dumps({"context": {"client": CLIENT_PROFILES["ANDROID_VR"]}, "videoId": "dQw4w9WgXcQ"}).encode(),
-            headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
             method="POST",
+            headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+            body=json.dumps({"context": {"client": CLIENT_PROFILES["ANDROID_VR"]}, "videoId": "dQw4w9WgXcQ"}).encode(),
+            timeout=8,
         )
-        with opener.open(req, timeout=8) as resp:
-            return resp.status == 200
+        return status == 200
     except Exception:
         return False

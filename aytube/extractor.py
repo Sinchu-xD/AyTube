@@ -5,9 +5,9 @@ aytube.extractor - Stream extraction, format selection, and caching.
 from __future__ import annotations
 
 import json
+import threading
 import time
 import urllib.parse
-import urllib.request
 from typing import Any
 
 from .cipher import (
@@ -27,7 +27,6 @@ from .stream import (
     verify_stream,
 )
 from .utils import (
-    build_opener,
     detect_bot_challenge,
     extract_player_js_url,
     extract_video_id,
@@ -35,6 +34,7 @@ from .utils import (
     fetch_player_js,
     find_cookies_path,
     get_player_response,
+    http_request,
 )
 
 # In-memory format cache (TTL 300s) to reduce redundant requests
@@ -45,13 +45,17 @@ _CACHE_TTL = 300
 def _fetch_oembed_title(video_id: str, cookies: str | None = None, proxy: str | None = None, timeout: int = 8) -> str:
     """Fetch video title via YouTube's public oEmbed endpoint when player response omits it."""
     try:
-        opener = build_opener(cookies, proxy)
         url = f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with opener.open(req, timeout=min(timeout, 8)) as resp:
-            if resp.getcode() == 200:
-                data = json.loads(resp.read().decode("utf-8"))
-                return str(data.get("title") or "")
+        status, _, raw = http_request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0"},
+            cookies_file=cookies,
+            proxy=proxy,
+            timeout=min(timeout, 8),
+        )
+        if status == 200:
+            data = json.loads(raw.decode("utf-8"))
+            return str(data.get("title") or "")
     except Exception:
         pass
     return ""
@@ -127,13 +131,14 @@ def _resolve_formats_from_response(
     cookies: str | None,
     proxy: str | None,
     timeout: int,
+    prefetched_title: str = "",
 ) -> tuple[list[dict], dict[int, int], str, bool]:
     streaming_data = player_response.get("streamingData", {})
     video_details = player_response.get("videoDetails", {})
     playability = player_response.get("playabilityStatus", {})
 
     vid = video_details.get("videoId", "")
-    title = video_details.get("title", "") or (
+    title = video_details.get("title", "") or prefetched_title or (
         _fetch_oembed_title(vid, cookies=cookies, proxy=proxy, timeout=timeout) if vid else ""
     )
     is_live = bool(video_details.get("isLive", False))
@@ -218,6 +223,15 @@ def get_stream_url(
     html = None
     fetch_method = None
 
+    title_box = [""]
+    title_thread: threading.Thread | None = None
+    if use_innertube and cookies:
+        def _bg_title():
+            title_box[0] = _fetch_oembed_title(video_id, cookies=cookies, proxy=proxy, timeout=timeout)
+
+        title_thread = threading.Thread(target=_bg_title, daemon=True)
+        title_thread.start()
+
     # Priority 1: Innertube API (TVHTML5 with SAPISIDHASH + cipher/n solver, or ANDROID_VR)
     if use_innertube:
         try:
@@ -239,6 +253,9 @@ def get_stream_url(
     if not player_response or not fetch_method:
         raise RuntimeError("Failed to retrieve YouTube player response.")
 
+    if title_thread is not None and not player_response.get("videoDetails", {}).get("title"):
+        title_thread.join(timeout=2.0)
+
     all_formats, itag_content_length, title, is_live = _resolve_formats_from_response(
         player_response,
         fetch_method=fetch_method,
@@ -247,6 +264,7 @@ def get_stream_url(
         cookies=cookies,
         proxy=proxy,
         timeout=timeout,
+        prefetched_title=title_box[0],
     )
 
     result = find_best_stream(

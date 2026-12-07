@@ -55,7 +55,7 @@
 
   <!-- Title & Tagline -->
   <text x="172" y="86" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="46" font-weight="800" fill="#fafafa" letter-spacing="-0.8">
-    AyTube <tspan font-size="20" font-weight="700" fill="#fb7185">v2.2.1</tspan>
+    AyTube <tspan font-size="20" font-weight="700" fill="#fb7185">v2.2.2</tspan>
   </text>
   <text x="172" y="118" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="16.5" font-weight="500" fill="#e4e4e7">
     Pure-Stdlib YouTube Stream Extractor &amp; Range Downloader

@@ -378,8 +378,8 @@ def verify_stream(
         "Origin": "https://www.youtube.com",
         "Range": "bytes=0-1024",
     }
-    max_attempts = 2 if "googlevideo.com" in url else 1
-    for attempt in range(max_attempts):
+    retry_delays = (0.7, 0.8, 0.9, 1.0, 1.1) if "googlevideo.com" in url else ()
+    for attempt in range(len(retry_delays) + 1):
         try:
             req = urllib.request.Request(url, headers=headers)
             with opener.open(req, timeout=timeout) as resp:
@@ -395,8 +395,8 @@ def verify_stream(
                 return int(resp_headers.get("Content-Length", 0))
             return 0
         except urllib.error.HTTPError as exc:
-            if exc.code == 403 and attempt + 1 < max_attempts:
-                time.sleep(2.8)
+            if exc.code == 403 and attempt < len(retry_delays):
+                time.sleep(retry_delays[attempt])
                 continue
             return 0
         except Exception:

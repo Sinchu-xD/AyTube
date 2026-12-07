@@ -114,5 +114,76 @@ class TestAuthAndCipherHelpers(unittest.TestCase):
         self.assertIsNone(_parse_lockup_view_model(lockup, seen))
 
 
+class TestCrashAutoRecovery(unittest.TestCase):
+    """Test keep-alive socket recovery and warm Node worker respawn (offline)."""
+
+    def test_keepalive_stale_socket_recovers(self):
+        import http.client
+        from unittest.mock import MagicMock, patch
+        from aytube.utils import _get_thread_pool, close_http_connections, http_request
+
+        close_http_connections()
+        stale_conn = MagicMock()
+        stale_conn.sock = object()
+        stale_conn.request.side_effect = http.client.RemoteDisconnected("closed")
+
+        fresh_resp = MagicMock()
+        fresh_resp.status = 200
+        fresh_resp.getheaders.return_value = [("Content-Type", "application/json")]
+        fresh_resp.read.return_value = b'{"ok":true}'
+        fresh_resp.will_close = False
+
+        fresh_conn = MagicMock()
+        fresh_conn.sock = object()
+        fresh_conn.getresponse.return_value = fresh_resp
+
+        pool = _get_thread_pool()
+        pool[("https", "example.com")] = stale_conn
+
+        with patch("aytube.utils._IPv4HTTPSConnection", return_value=fresh_conn):
+            status, _, body = http_request("https://example.com/test")
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b'{"ok":true}')
+        stale_conn.close.assert_called()
+        close_http_connections()
+
+    def test_warm_node_worker_crash_respawns(self):
+        import os
+        import shutil
+        from aytube import cipher
+
+        if not shutil.which("node"):
+            self.skipTest("node binary not available")
+
+        cipher.close_cipher_workers()
+        solver = cipher._PlayerSolver.__new__(cipher._PlayerSolver)
+        solver.js_hash = "unit_test_bundle"
+        solver.aes_key = None
+        solver._node = shutil.which("node")
+        solver._py_sig_fn = None
+        solver._tv_bundle_code = (
+            "function __solveSig(s){ return s + '_sig'; }\n"
+            "function __solveN(n){ return n + '_n'; }\n"
+        )
+        solver._tv_bundle_path = None
+
+        res1 = solver.solve_batch([("abc", "xyz")])
+        self.assertEqual(res1, [("abc_sig", "xyz_n")])
+
+        # Simulate worker crash AND deleted cache file
+        with cipher._WORKER_LOCK:
+            if cipher._WARM_WORKER is not None:
+                proc, bpath = cipher._WARM_WORKER
+                proc.kill()
+                proc.wait(timeout=2)
+                if os.path.isfile(bpath):
+                    os.unlink(bpath)
+
+        res2 = solver.solve_batch([("def", "uvw")])
+        self.assertEqual(res2, [("def_sig", "uvw_n")])
+        cipher.close_cipher_workers()
+
+
 if __name__ == "__main__":
     unittest.main()

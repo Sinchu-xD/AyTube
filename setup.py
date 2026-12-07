@@ -5,7 +5,7 @@ README = (Path(__file__).resolve().parent / "README.md").read_text(encoding="utf
 
 setup(
     name="aytube",
-    version="2.2.1",
+    version="2.2.2",
     description=(
         "Zero-dependency Python YouTube video & audio downloader and direct stream URL "
         "extractor (4K/1080p/Opus, TVHTML5 + cookies, 2 MB Range chunks, FFmpeg mux & CLI)."

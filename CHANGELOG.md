@@ -2,6 +2,13 @@
 
 All notable changes to `aytube` are documented here.
 
+## [2.2.2] - 2026-12-07
+
+### Improved
+- **Stdlib Keep-Alive HTTPS Pool:** Added per-thread IPv4 keep-alive connections (`http_request()`) with automatic socket eviction and reconnect on `RemoteDisconnected` / transient errors, cutting extraction latency to ~215–245 ms without external libraries.
+- **Self-Healing Warm Node Worker:** Reuses a lock-guarded `vm.createContext` Node worker across calls and auto-regenerates missing cache files or respawns crashed workers (with one-shot fallback).
+- **Parallel oEmbed Prefetch & 403 Polling:** Overlaps `/oembed` title fetch with authenticated `TVHTML5` `/player` calls, switches GoogleVideo `403` activation retries to `[0.7, 0.8, 0.9, 1.0, 1.1]`s steps, and adds `--no-verify` to `aytube get`.
+
 ## [2.2.1] - 2026-12-07
 
 ### Fixed

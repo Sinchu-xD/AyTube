@@ -152,7 +152,8 @@ def _download_ranged(
             headers["Range"] = f"bytes={pos}-{end}"
 
             resp = None
-            for attempt in range(3):
+            retry_403_delays = (0.7, 0.8, 0.9, 1.0, 1.1)
+            for attempt in range(len(retry_403_delays) + 1):
                 try:
                     req = urllib.request.Request(url, headers=headers)
                     resp = opener.open(req, timeout=timeout)
@@ -162,8 +163,8 @@ def _download_ranged(
                         if not quiet:
                             print(f"\n  File is already complete: {output}")
                         return output
-                    if exc.code == 403 and "googlevideo.com" in url and attempt < 2:
-                        time.sleep(2.8 if attempt == 0 else 2.6)
+                    if exc.code == 403 and "googlevideo.com" in url and attempt < len(retry_403_delays):
+                        time.sleep(retry_403_delays[attempt])
                         continue
                     if exc.code in (500, 502, 503, 504) and attempt < 2:
                         time.sleep(1.0 * (attempt + 1))

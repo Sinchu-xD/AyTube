@@ -76,6 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-j", "--json", action="store_true", help="Output structured JSON")
     p.add_argument("-v", "--verbose", action="store_true", help="Enable verbose error tracebacks")
     p.add_argument("--quiet", action="store_true", help="Suppress progress output")
+    p.add_argument("--no-verify", action="store_true", help="Skip CDN reachability check for faster URL output")
     p.add_argument("-n", "--concurrent", type=int, default=1, help="Concurrent workers for batch download")
     p.add_argument("-N", "--max-results", type=int, default=20, help="Max results for search or related queries")
     return p
@@ -157,6 +158,7 @@ def _handle_get(url: str, args: argparse.Namespace):
         proxy=args.proxy,
         quality=_target_quality(args),
         audio_only=args.audio,
+        verify=not args.no_verify,
     )
     if args.json:
         print(json.dumps(dataclasses.asdict(res), indent=2, ensure_ascii=False, default=str))

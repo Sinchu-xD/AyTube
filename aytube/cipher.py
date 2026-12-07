@@ -7,6 +7,7 @@ for obfuscated TVHTML5 / base.js player scripts.
 
 from __future__ import annotations
 
+import atexit
 import base64
 import hashlib
 import json
@@ -15,6 +16,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
@@ -23,6 +25,37 @@ from typing import Any, Callable
 
 _SOLVER_MEM_CACHE: dict[str, "_PlayerSolver"] = {}
 _CACHE_DIR = Path(os.path.expanduser("~/.cache/aytube"))
+_WORKER_LOCK = threading.Lock()
+_WARM_WORKER: tuple[subprocess.Popen[bytes], str] | None = None
+
+
+def _stop_warm_worker() -> None:
+    global _WARM_WORKER
+    if _WARM_WORKER is None:
+        return
+    proc, _ = _WARM_WORKER
+    _WARM_WORKER = None
+    for stream in (proc.stdin, proc.stdout):
+        if stream is not None:
+            try:
+                stream.close()
+            except Exception:
+                pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=1.0)
+    except Exception:
+        pass
+
+
+def close_cipher_workers() -> None:
+    """Terminate any warm Node cipher worker process."""
+    with _WORKER_LOCK:
+        _stop_warm_worker()
+
+
+atexit.register(close_cipher_workers)
 
 
 def decode_signature_cipher(cipher_str: str) -> dict[str, str]:
@@ -441,6 +474,21 @@ def _extract_web_cipher_ops_via_vm(js: str) -> list[dict[str, Any]] | None:
                 pass
 
 
+_WARM_RUNNER_JS = (
+    "const fs=require('fs'),rl=require('readline'),vm=require('vm');"
+    "const box=vm.createContext({console,Math,Date,JSON,Object,Array,String,Number,Boolean,"
+    "RegExp,Error,TypeError,RangeError,encodeURIComponent,decodeURIComponent,parseInt,parseFloat,isNaN,isFinite});"
+    "vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),box);"
+    "rl.createInterface({input:process.stdin,crlfDelay:Infinity}).on('line',(line)=>{"
+    "try{const req=JSON.parse(line);const sMap={},nMap={};"
+    "for(const s of req.s||[]){try{sMap[s]=box.__solveSig(s);}catch(e){sMap[s]=null;}}"
+    "for(const n of req.n||[]){try{nMap[n]=box.__solveN(n);}catch(e){nMap[n]=null;}}"
+    "process.stdout.write(JSON.stringify({sMap,nMap})+'\\n');}"
+    "catch(err){process.stdout.write(JSON.stringify({err:String(err)})+'\\n');}"
+    "});"
+)
+
+
 class _PlayerSolver:
     """Cached cipher + n-parameter solver for a specific player JS revision."""
 
@@ -448,6 +496,7 @@ class _PlayerSolver:
         self.js_hash = hashlib.sha256(js_code.encode("utf-8", "replace")).hexdigest()[:16]
         self.aes_key = aes_key
         self._node = _node_binary()
+        self._tv_bundle_code: str | None = None
         self._tv_bundle_path: str | None = None
         self._py_sig_fn: Callable[[str], str] | None = None
 
@@ -460,15 +509,9 @@ class _PlayerSolver:
         # TV player bundle (solves both sig and n)
         tv_bundle = _extract_tv_solver_bundle(js_code)
         if tv_bundle and self._node:
-            try:
-                os.makedirs(_CACHE_DIR, exist_ok=True)
-                bundle_file = _CACHE_DIR / f"tv_solver_{self.js_hash}.js"
-                if not bundle_file.is_file():
-                    bundle_file.write_text(tv_bundle, encoding="utf-8")
-                self._tv_bundle_path = str(bundle_file)
+            self._tv_bundle_code = tv_bundle
+            if self._ensure_bundle_file():
                 return
-            except OSError:
-                pass
 
         # Web base.js ops resolved via one-time vm d-table lookup
         if self._node:
@@ -476,46 +519,123 @@ class _PlayerSolver:
             if web_ops:
                 self._py_sig_fn = _build_python_cipher(web_ops, "web_decipher")
 
+    def _ensure_bundle_file(self) -> str | None:
+        if not self._tv_bundle_code:
+            return None
+        bundle_file = _CACHE_DIR / f"tv_solver_{self.js_hash}.js"
+        try:
+            if not bundle_file.is_file():
+                os.makedirs(_CACHE_DIR, exist_ok=True)
+                tmp = f"{bundle_file}.tmp.{os.getpid()}"
+                with open(tmp, "w", encoding="utf-8") as fp:
+                    fp.write(self._tv_bundle_code)
+                os.replace(tmp, bundle_file)
+            self._tv_bundle_path = str(bundle_file)
+            return self._tv_bundle_path
+        except OSError:
+            return None
+
     @property
     def can_solve(self) -> bool:
-        return bool(self._tv_bundle_path or self._py_sig_fn)
+        return bool(self._tv_bundle_code or self._py_sig_fn)
+
+    def _solve_warm(self, bundle_path: str, unique_s: list[str], unique_n: list[str]) -> dict[str, Any] | None:
+        global _WARM_WORKER
+        assert self._node is not None
+        payload = (json.dumps({"s": unique_s, "n": unique_n}) + "\n").encode("utf-8")
+
+        with _WORKER_LOCK:
+            for attempt in range(2):
+                if _WARM_WORKER is not None:
+                    proc, cached_path = _WARM_WORKER
+                    if proc.poll() is not None or cached_path != bundle_path:
+                        _stop_warm_worker()
+
+                if _WARM_WORKER is None:
+                    # Re-ensure file exists on disk before spawning
+                    if not os.path.isfile(bundle_path):
+                        rebuilt = self._ensure_bundle_file()
+                        if not rebuilt:
+                            return None
+                        bundle_path = rebuilt
+                    try:
+                        proc = subprocess.Popen(
+                            [self._node, "-e", _WARM_RUNNER_JS, bundle_path],
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        _WARM_WORKER = (proc, bundle_path)
+                    except Exception:
+                        _WARM_WORKER = None
+                        return None
+
+                proc, _ = _WARM_WORKER
+                try:
+                    assert proc.stdin is not None and proc.stdout is not None
+                    proc.stdin.write(payload)
+                    proc.stdin.flush()
+                    raw = proc.stdout.readline()
+                    if not raw:
+                        raise EOFError("Warm Node worker closed stdout")
+                    out = json.loads(raw.decode("utf-8"))
+                    if "err" in out:
+                        raise RuntimeError(out["err"])
+                    return out
+                except Exception:
+                    _stop_warm_worker()
+                    if attempt == 0:
+                        continue
+                    return None
+        return None
+
+    def _solve_oneshot(self, bundle_path: str, unique_s: list[str], unique_n: list[str]) -> dict[str, Any] | None:
+        if not self._node or not os.path.isfile(bundle_path):
+            return None
+        runner = (
+            "const fs = require('fs');\n"
+            f"const code = fs.readFileSync({json.dumps(bundle_path)}, 'utf8');\n"
+            "eval(code);\n"
+            "const inp = JSON.parse(fs.readFileSync(0, 'utf8'));\n"
+            "const sMap = {}, nMap = {};\n"
+            "for (const s of inp.s) { try { sMap[s] = __solveSig(s); } catch(e) { sMap[s] = null; } }\n"
+            "for (const n of inp.n) { try { nMap[n] = __solveN(n); } catch(e) { nMap[n] = null; } }\n"
+            "process.stdout.write(JSON.stringify({sMap, nMap}));\n"
+        )
+        try:
+            proc = subprocess.run(
+                [self._node, "-e", runner],
+                input=json.dumps({"s": unique_s, "n": unique_n}),
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                return json.loads(proc.stdout)
+        except Exception:
+            pass
+        return None
 
     def solve_batch(self, pairs: list[tuple[str | None, str | None]]) -> list[tuple[str | None, str | None]]:
         """Solve a list of (sig, n) tuples in a single pass."""
         if not pairs:
             return []
 
-        if self._tv_bundle_path and self._node:
-            unique_s = sorted({s for s, _ in pairs if s})
-            unique_n = sorted({n for _, n in pairs if n})
-            runner = (
-                "const fs = require('fs');\n"
-                f"const code = fs.readFileSync({json.dumps(self._tv_bundle_path)}, 'utf8');\n"
-                "eval(code);\n"
-                "const inp = JSON.parse(fs.readFileSync(0, 'utf8'));\n"
-                "const sMap = {}, nMap = {};\n"
-                "for (const s of inp.s) { try { sMap[s] = __solveSig(s); } catch(e) { sMap[s] = null; } }\n"
-                "for (const n of inp.n) { try { nMap[n] = __solveN(n); } catch(e) { nMap[n] = null; } }\n"
-                "process.stdout.write(JSON.stringify({sMap, nMap}));\n"
-            )
-            try:
-                proc = subprocess.run(
-                    [self._node, "-e", runner],
-                    input=json.dumps({"s": unique_s, "n": unique_n}),
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                )
-                if proc.returncode == 0 and proc.stdout:
-                    out = json.loads(proc.stdout)
+        if self._tv_bundle_code and self._node:
+            bundle_path = self._ensure_bundle_file()
+            if bundle_path:
+                unique_s = sorted({s for s, _ in pairs if s})
+                unique_n = sorted({n for _, n in pairs if n})
+                out = self._solve_warm(bundle_path, unique_s, unique_n)
+                if out is None:
+                    out = self._solve_oneshot(bundle_path, unique_s, unique_n)
+                if out is not None:
                     s_map = out.get("sMap", {})
                     n_map = out.get("nMap", {})
                     return [
                         (s_map.get(s) if s else None, n_map.get(n) if n else None)
                         for s, n in pairs
                     ]
-            except Exception:
-                pass
 
         if self._py_sig_fn:
             return [
@@ -642,7 +762,7 @@ def extract_cipher_function(js: str, aes_key: bytes | None = None) -> Callable |
 def extract_n_function(js: str) -> Callable | None:
     """Extract n-parameter transformation function from player JavaScript."""
     solver = _get_solver(js)
-    if solver._tv_bundle_path and solver._node:
+    if solver._tv_bundle_code and solver._node:
         return solver.solve_n
     return None
 
