@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 284" width="920" height="284" role="img" aria-label="AyTube Comparison">
+  <defs>
+    <linearGradient id="cmpBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#09090b"/>
+      <stop offset="100%" stop-color="#141418"/>
+    </linearGradient>
+    <linearGradient id="ayCol" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ef4444" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.06"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="916" height="280" rx="18" fill="url(#cmpBg)" stroke="#27272a" stroke-width="1.5"/>
+
+  <!-- Highlight column for AyTube -->
+  <rect x="310" y="16" width="206" height="252" rx="12" fill="url(#ayCol)" stroke="#ef4444" stroke-opacity="0.45" stroke-width="1.2"/>
+
+  <!-- Header row -->
+  <text x="26" y="44" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#a1a1aa" letter-spacing="0.6">CAPABILITY</text>
+  <text x="413" y="44" text-anchor="middle" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#fafafa">aytube</text>
+  <text x="615" y="44" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#a1a1aa">pytube</text>
+  <text x="805" y="44" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#a1a1aa">yt-dlp</text>
+  <line x1="22" y1="58" x2="898" y2="58" stroke="#27272a" stroke-width="1"/>
+
+  <!-- Row 1 -->
+  <text x="26" y="84" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#e4e4e7">Python Dependencies</text>
+  <text x="413" y="84" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#34d399">0 (Stdlib only)</text>
+  <text x="615" y="84" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#a1a1aa">0 (Broken)</text>
+  <text x="805" y="84" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#a1a1aa">Multiple + EJS</text>
+  <line x1="22" y1="98" x2="898" y2="98" stroke="#1f1f23" stroke-width="1"/>
+
+  <!-- Row 2 -->
+  <text x="26" y="122" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#e4e4e7">Package Size</text>
+  <text x="413" y="122" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#fbbf24">&lt; 80 KB</text>
+  <text x="615" y="122" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#a1a1aa">~100 KB</text>
+  <text x="805" y="122" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#a1a1aa">~15+ MB</text>
+  <line x1="22" y1="136" x2="898" y2="136" stroke="#1f1f23" stroke-width="1"/>
+
+  <!-- Row 3 -->
+  <text x="26" y="160" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#e4e4e7">TVHTML5 + SAPISIDHASH</text>
+  <text x="413" y="160" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#34d399">Built-in + Auto Cookies</text>
+  <text x="615" y="160" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#f87171">No (403)</text>
+  <text x="805" y="160" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#a1a1aa">Manual --cookies</text>
+  <line x1="22" y1="174" x2="898" y2="174" stroke="#1f1f23" stroke-width="1"/>
+
+  <!-- Row 4 -->
+  <text x="26" y="198" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#e4e4e7">Download Mode</text>
+  <text x="413" y="198" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#38bdf8">2 MB Range Chunks</text>
+  <text x="615" y="198" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#a1a1aa">Single GET</text>
+  <text x="805" y="198" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#a1a1aa">Chunked</text>
+  <line x1="22" y1="212" x2="898" y2="212" stroke="#1f1f23" stroke-width="1"/>
+
+  <!-- Row 5 -->
+  <text x="26" y="236" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#e4e4e7">403 CDN Retry &amp; Mux</text>
+  <text x="413" y="236" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#34d399">2.8s Retry + FFmpeg Mux</text>
+  <text x="615" y="236" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#f87171">No</text>
+  <text x="805" y="236" text-anchor="middle" font-family="system-ui, sans-serif" font-size="12.5" fill="#a1a1aa">FFmpeg Mux</text>
+</svg>

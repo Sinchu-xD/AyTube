@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 248" width="920" height="248" role="img" aria-label="AyTube CLI and Cookie Extension">
+  <defs>
+    <linearGradient id="panelBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#09090b"/>
+      <stop offset="100%" stop-color="#141418"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Left Card: CLI Terminal -->
+  <g transform="translate(2, 2)">
+    <rect width="486" height="244" rx="16" fill="url(#panelBg)" stroke="#ef4444" stroke-opacity="0.45" stroke-width="1.5"/>
+    <!-- Window dots -->
+    <circle cx="22" cy="22" r="5" fill="#ef4444"/>
+    <circle cx="38" cy="22" r="5" fill="#f59e0b"/>
+    <circle cx="54" cy="22" r="5" fill="#34d399"/>
+    <text x="74" y="26" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#a1a1aa">CLI — 13 Subcommands</text>
+    <line x1="14" y1="38" x2="472" y2="38" stroke="#27272a" stroke-width="1"/>
+
+    <text x="20" y="64" font-family="monospace" font-size="12" fill="#f87171">$</text>
+    <text x="34" y="64" font-family="monospace" font-size="12" fill="#fafafa">aytube get "URL" -q 1080p</text>
+    <text x="300" y="64" font-family="monospace" font-size="11" fill="#71717a"># direct CDN URL</text>
+
+    <text x="20" y="90" font-family="monospace" font-size="12" fill="#f87171">$</text>
+    <text x="34" y="90" font-family="monospace" font-size="12" fill="#fafafa">aytube download "URL" -a</text>
+    <text x="300" y="90" font-family="monospace" font-size="11" fill="#71717a"># audio (.m4a)</text>
+
+    <text x="20" y="116" font-family="monospace" font-size="12" fill="#f87171">$</text>
+    <text x="34" y="116" font-family="monospace" font-size="12" fill="#fafafa">aytube list "URL"</text>
+    <text x="300" y="116" font-family="monospace" font-size="11" fill="#71717a"># all itags + sizes</text>
+
+    <text x="20" y="142" font-family="monospace" font-size="12" fill="#f87171">$</text>
+    <text x="34" y="142" font-family="monospace" font-size="12" fill="#fafafa">aytube search "lofi" -N 5</text>
+    <text x="300" y="142" font-family="monospace" font-size="11" fill="#71717a"># search YouTube</text>
+
+    <text x="20" y="168" font-family="monospace" font-size="12" fill="#f87171">$</text>
+    <text x="34" y="168" font-family="monospace" font-size="12" fill="#fafafa">aytube chapters "URL"</text>
+    <text x="300" y="168" font-family="monospace" font-size="11" fill="#71717a"># timestamps</text>
+
+    <text x="20" y="194" font-family="monospace" font-size="12" fill="#f87171">$</text>
+    <text x="34" y="194" font-family="monospace" font-size="12" fill="#fafafa">aytube batch urls.txt -n 4</text>
+    <text x="300" y="194" font-family="monospace" font-size="11" fill="#71717a"># concurrent DL</text>
+
+    <text x="20" y="220" font-family="monospace" font-size="12" fill="#f87171">$</text>
+    <text x="34" y="220" font-family="monospace" font-size="12" fill="#fafafa">aytube info "URL" -j</text>
+    <text x="300" y="220" font-family="monospace" font-size="11" fill="#71717a"># JSON metadata</text>
+  </g>
+
+  <!-- Right Card: Cookies & Extension -->
+  <g transform="translate(504, 2)">
+    <rect width="414" height="244" rx="16" fill="url(#panelBg)" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="1.5"/>
+    <text x="22" y="28" font-family="system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#fafafa">Cookie Auto-Discovery &amp; Extension</text>
+    <line x1="14" y1="38" x2="400" y2="38" stroke="#27272a" stroke-width="1"/>
+
+    <rect x="20" y="52" width="374" height="36" rx="8" fill="#18181b" stroke="#27272a"/>
+    <text x="32" y="68" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#fbbf24">1. EXPLICIT / ENV</text>
+    <text x="32" y="82" font-family="monospace" font-size="11" fill="#d4d4d8">cookies_file= · -c · AYTUBE_COOKIES_FILE</text>
+
+    <rect x="20" y="96" width="374" height="36" rx="8" fill="#18181b" stroke="#27272a"/>
+    <text x="32" y="112" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#34d399">2. AUTO-SEARCH PATHS</text>
+    <text x="32" y="126" font-family="monospace" font-size="11" fill="#d4d4d8">./cookies.txt · ~/.config/aytube/cookies.txt</text>
+
+    <rect x="20" y="140" width="374" height="44" rx="8" fill="#18181b" stroke="#27272a"/>
+    <text x="32" y="156" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#38bdf8">3. 1-CLICK EXTENSION (extension/)</text>
+    <text x="32" y="172" font-family="system-ui, sans-serif" font-size="11" fill="#a1a1aa">Chrome · Brave · Edge · Firefox · Kiwi Android</text>
+
+    <rect x="20" y="194" width="374" height="34" rx="8" fill="#ef4444" fill-opacity="0.12" stroke="#ef4444" stroke-opacity="0.35"/>
+    <text x="207" y="215" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11.5" font-weight="600" fill="#fda4af">100% Local · Never bundled or uploaded</text>
+  </g>
+</svg>
