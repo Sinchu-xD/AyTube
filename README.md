@@ -1,21 +1,21 @@
 <div align="center">
 
 <a href="https://github.com/Sinchu-xD/AyTube">
-  <img src="assets/banner.svg" alt="AyTube - Pure-Stdlib YouTube Stream Extractor &amp; Range Downloader" width="100%"/>
+  <img src="https://raw.githubusercontent.com/Sinchu-xD/AyTube/main/assets/banner.svg" alt="AyTube - Pure-Stdlib YouTube Stream Extractor &amp; Range Downloader" width="100%"/>
 </a>
 
 <a href="https://pypi.org/project/aytube/"><img src="https://img.shields.io/pypi/v/aytube?style=flat-square&logo=pypi&logoColor=white&color=ef4444" alt="PyPI"/></a>
 <a href="https://pepy.tech/projects/aytube"><img src="https://img.shields.io/pepy/dt/aytube?style=flat-square&logo=pypi&logoColor=white&label=Total%20Downloads&color=f59e0b" alt="Total Downloads"/></a>
 <a href="https://github.com/Sinchu-xD/AyTube"><img src="https://img.shields.io/badge/GitHub-Sinchu--xD%2FAyTube-10b981?style=flat-square&logo=github&logoColor=white" alt="GitHub"/></a>
 <a href="https://pypi.org/project/aytube/"><img src="https://img.shields.io/badge/Python-3.10%2B-38bdf8?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+"/></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-a78bfa?style=flat-square" alt="MIT"/></a>
+<a href="https://github.com/Sinchu-xD/AyTube/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-a78bfa?style=flat-square" alt="MIT"/></a>
 
 <sub><a href="#quick-start">Quick Start</a> &middot; <a href="#comparison">Comparison</a> &middot; <a href="#pipeline">Pipeline</a> &middot; <a href="#cli">CLI &amp; Cookies</a> &middot; <a href="#reference">API &amp; Reference</a></sub>
 
 </div>
 
 <div align="center">
-  <img src="assets/features.svg" alt="AyTube Feature Cards" width="100%"/>
+  <img src="https://raw.githubusercontent.com/Sinchu-xD/AyTube/main/assets/features.svg" alt="AyTube Feature Cards" width="100%"/>
 </div>
 
 <a id="quick-start"></a>
@@ -43,17 +43,17 @@ results = search("lofi hip hop", max_results=5)
 
 <a id="comparison"></a>
 <div align="center">
-  <img src="assets/comparison.svg" alt="aytube vs pytube vs yt-dlp Comparison" width="100%"/>
+  <img src="https://raw.githubusercontent.com/Sinchu-xD/AyTube/main/assets/comparison.svg" alt="aytube vs pytube vs yt-dlp Comparison" width="100%"/>
 </div>
 
 <a id="pipeline"></a>
 <div align="center">
-  <img src="assets/pipeline.svg" alt="AyTube Extraction and Download Pipeline" width="100%"/>
+  <img src="https://raw.githubusercontent.com/Sinchu-xD/AyTube/main/assets/pipeline.svg" alt="AyTube Extraction and Download Pipeline" width="100%"/>
 </div>
 
 <a id="cli"></a>
 <div align="center">
-  <img src="assets/cli_cookies.svg" alt="AyTube CLI and Cookie Auto-Discovery" width="100%"/>
+  <img src="https://raw.githubusercontent.com/Sinchu-xD/AyTube/main/assets/cli_cookies.svg" alt="AyTube CLI and Cookie Auto-Discovery" width="100%"/>
 </div>
 
 <a id="reference"></a>
@@ -119,7 +119,7 @@ stream = get_stream_url("kJQP7kiw5Fk", cookies_file="cookies.txt", proxy="http:/
 <details>
 <summary><strong>Browser Cookie Extension, Tests &amp; Project Structure</strong></summary>
 
-- **1-Click Cookie Extension:** Load [`extension/`](extension/) (or `extension/extension.zip` in Kiwi Browser on Android) to export `cookies.txt` locally. Details in [extension/README.md](extension/README.md).
+- **1-Click Cookie Extension:** Load [`extension/`](https://github.com/Sinchu-xD/AyTube/tree/main/extension) (or `extension/extension.zip` in Kiwi Browser on Android) to export `cookies.txt` locally. Details in [extension/README.md](https://github.com/Sinchu-xD/AyTube/blob/main/extension/README.md).
 - **Run tests locally:**
   ```bash
   python3 -m unittest discover -v tests
