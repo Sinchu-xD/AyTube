@@ -4,6 +4,7 @@ aytube.utils - URL parsing, HTTP fetching, configuration, and helpers.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import http.client
 import http.cookiejar
@@ -18,6 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from typing import Any
 
 # Regex patterns for YouTube video IDs
@@ -306,6 +308,21 @@ def close_http_connections() -> None:
     pool.clear()
 
 
+def _decompress_body(payload: bytes, resp_hdrs: dict[str, str]) -> bytes:
+    enc = resp_hdrs.get("content-encoding", "").lower().strip()
+    if enc == "gzip":
+        try:
+            return gzip.decompress(payload)
+        except Exception:
+            return payload
+    if enc == "deflate":
+        try:
+            return zlib.decompress(payload)
+        except Exception:
+            return payload
+    return payload
+
+
 def http_request(
     url: str,
     *,
@@ -318,9 +335,10 @@ def http_request(
 ) -> tuple[int, dict[str, str], bytes]:
     """
     Perform an HTTP/HTTPS request using per-thread IPv4 keep-alive connections
-    when no proxy is configured, with automatic reconnect on stale sockets.
+    when no proxy is configured, with gzip decompression and auto-reconnect.
     """
     req_headers = dict(headers or {})
+    req_headers.setdefault("Accept-Encoding", "gzip")
 
     if proxy:
         opener = build_opener(cookies_file, proxy)
@@ -328,7 +346,7 @@ def http_request(
         with opener.open(req, timeout=timeout) as resp:
             status = resp.getcode()
             resp_hdrs = {k.lower(): v for k, v in resp.headers.items()}
-            payload = resp.read()
+            payload = _decompress_body(resp.read(), resp_hdrs)
         return status, resp_hdrs, payload
 
     current_url = url
@@ -368,7 +386,7 @@ def http_request(
                 resp = conn.getresponse()
                 status = resp.status
                 resp_hdrs = {k.lower(): v for k, v in resp.getheaders()}
-                payload = resp.read()
+                payload = _decompress_body(resp.read(), resp_hdrs)
                 if resp.will_close or resp_hdrs.get("connection", "").lower() == "close":
                     _close_thread_conn(key)
                 break
@@ -383,7 +401,8 @@ def http_request(
                     current_url, data=current_body, headers=req_headers, method=current_method
                 )
                 with opener.open(req, timeout=timeout) as uresp:
-                    return uresp.getcode(), {k.lower(): v for k, v in uresp.headers.items()}, uresp.read()
+                    ur_hdrs = {k.lower(): v for k, v in uresp.headers.items()}
+                    return uresp.getcode(), ur_hdrs, _decompress_body(uresp.read(), ur_hdrs)
         else:
             if last_exc:
                 raise last_exc
@@ -436,11 +455,16 @@ def fetch_page(
         if i > 0:
             time.sleep(min(2 ** i, 8))
         try:
-            opener = build_opener(cookies_file=c_path, proxy=proxy)
-            req = urllib.request.Request(url, headers=_DEFAULT_HEADERS)
-            resp = opener.open(req, timeout=timeout)
-            html = resp.read().decode("utf-8", errors="replace")
-            resp.close()
+            hdrs = dict(_DEFAULT_HEADERS)
+            hdrs["Accept-Encoding"] = "gzip"
+            if c_path:
+                c_hdr, _, _ = load_cookie_data(c_path)
+                if c_hdr:
+                    hdrs["Cookie"] = c_hdr
+            _, _, raw = http_request(
+                url, headers=hdrs, cookies_file=c_path, proxy=proxy, timeout=timeout
+            )
+            html = raw.decode("utf-8", errors="replace")
 
             if detect_bot_challenge(html):
                 last_exc = RuntimeError(
@@ -505,23 +529,31 @@ def extract_player_js_url(html: str) -> str:
     raise RuntimeError("Could not find player JS URL in YouTube watch page.")
 
 
+_PLAYER_JS_CACHE: dict[str, str] = {}
+
+
 def fetch_player_js(
     player_js_url: str,
     cookies_file: str | None = None,
     proxy: str | None = None,
     timeout: int = 30,
 ) -> str:
-    """Fetch player JavaScript code."""
-    opener = build_opener(cookies_file, proxy)
+    """Fetch player JavaScript code (cached in memory per URL)."""
+    cached = _PLAYER_JS_CACHE.get(player_js_url)
+    if cached:
+        return cached
     headers = {
         **_DEFAULT_HEADERS,
         "Accept": "*/*",
+        "Accept-Encoding": "gzip",
         "Referer": "https://www.youtube.com/",
     }
-    req = urllib.request.Request(player_js_url, headers=headers)
-    resp = opener.open(req, timeout=timeout)
-    code = resp.read().decode("utf-8", errors="replace")
-    resp.close()
+    _, _, raw = http_request(
+        player_js_url, headers=headers, cookies_file=cookies_file, proxy=proxy, timeout=timeout
+    )
+    code = raw.decode("utf-8", errors="replace")
+    if code:
+        _PLAYER_JS_CACHE[player_js_url] = code
     return code
 
 

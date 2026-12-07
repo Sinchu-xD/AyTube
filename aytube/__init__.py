@@ -4,7 +4,7 @@ aytube - Python YouTube stream extractor and downloader (stdlib only).
 
 from __future__ import annotations
 
-__version__ = "2.2.2"
+__version__ = "2.2.3"
 __author__ = "ABHISHEK THAKUR"
 __email__ = "abhiyanshicreation@gmail.com"
 __license__ = "MIT"

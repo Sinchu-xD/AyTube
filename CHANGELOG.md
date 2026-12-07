@@ -2,6 +2,13 @@
 
 All notable changes to `aytube` are documented here.
 
+## [2.2.3] - 2026-12-07
+
+### Improved
+- **Gzip & Keep-Alive Everywhere:** Added `Accept-Encoding: gzip` + stdlib `zlib` decompression in `http_request()`, switched `fetch_page()` and `fetch_player_js()` (with `_PLAYER_JS_CACHE`) to keep-alive sockets, and removed HTML watch scraping from hot metadata/caption/search paths.
+- **Fast Search (`MWEB` + Shared Parser):** Switched `search()` to lightweight unauthenticated `MWEB` `/youtubei/v1/search` JSON (~116 KB vs ~1.9 MB personalized `WEB`, ~354-427 ms uncached, `0.005 ms` cached), falling back to `WEB` Innertube and HTML `/results`.
+- **Faster Metadata, Chapters, Related & Playlists:** Switched `get_metadata()` and `list_subtitles()` to shared `_META_CACHE` keep-alive Innertube `/player` (~318 ms cold), `get_chapters()` and `get_related_videos()` to shared `_NEXT_CACHE` + `MWEB` `/next` (`fetch_next_response`), and added TTL caches for `get_channel_info()` and `fetch_playlist()`.
+
 ## [2.2.2] - 2026-12-07
 
 ### Improved

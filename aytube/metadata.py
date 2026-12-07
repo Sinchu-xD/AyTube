@@ -1,18 +1,94 @@
 """
-aytube.metadata - Video metadata, subtitles, chapters, channel information, and thumbnails.
+aytube.metadata - Video metadata, subtitles, chapters, channel info, and thumbnails.
 """
 
 from __future__ import annotations
 
 import html as html_module
 import json
-import os
 import re
-import urllib.request
+import time
 from typing import Any
 
-from .innertube import fetch_related
-from .utils import build_opener, extract_video_id, fetch_page, find_cookies_path, format_duration, get_player_response
+from .innertube import (
+    _INNERTUBE_URL,
+    _WEB_CLIENT_VERSION,
+    _WEB_USER_AGENT,
+    CLIENT_PROFILES,
+    _build_api_headers,
+    fetch_next_response,
+    fetch_related,
+    get_tv_player_context,
+)
+from .utils import (
+    extract_video_id,
+    fetch_page,
+    format_duration,
+    get_player_response,
+    http_request,
+    load_cookie_data,
+)
+
+_CACHE_TTL = 300.0
+_META_CACHE: dict[tuple[str, str, str], tuple[dict[str, Any], float]] = {}
+_CHAPTERS_CACHE: dict[tuple[str, str, str], tuple[list[dict[str, Any]], float]] = {}
+_CHANNEL_CACHE: dict[tuple[str, str, str], tuple[dict[str, Any], float]] = {}
+
+
+def _fetch_player_meta(
+    video_id: str,
+    cookies_file: str | None = None,
+    proxy: str | None = None,
+    timeout: int = 30,
+) -> dict[str, Any]:
+    """Fetch player response JSON for metadata/captions via keep-alive Innertube, with HTML fallback."""
+    key = (video_id, cookies_file or "", proxy or "")
+    now = time.time()
+    cached = _META_CACHE.get(key)
+    if cached and now - cached[1] < _CACHE_TTL:
+        return cached[0]
+
+    pr: dict[str, Any] = {}
+    try:
+        tv_ctx = get_tv_player_context(cookies_file=cookies_file, proxy=proxy, timeout=min(timeout, 10))
+        body: dict[str, Any] = {
+            "videoId": video_id,
+            "context": {"client": CLIENT_PROFILES["WEB"]},
+            "contentCheckOk": True,
+            "racyCheckOk": True,
+        }
+        if tv_ctx and tv_ctx.get("sts"):
+            body["playbackContext"] = {
+                "contentPlaybackContext": {"signatureTimestamp": int(tv_ctx["sts"])}
+            }
+        headers = _build_api_headers(
+            cookies_file,
+            user_agent=_WEB_USER_AGENT,
+            client_name_id="1",
+            client_version=_WEB_CLIENT_VERSION,
+        )
+        _, _, raw = http_request(
+            _INNERTUBE_URL,
+            method="POST",
+            headers=headers,
+            body=json.dumps(body).encode("utf-8"),
+            cookies_file=cookies_file,
+            proxy=proxy,
+            timeout=timeout,
+        )
+        data = json.loads(raw.decode("utf-8"))
+        if data.get("videoDetails"):
+            pr = data
+    except Exception:
+        pr = {}
+
+    if not pr:
+        page_html = fetch_page(video_id, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
+        pr = get_player_response(page_html)
+
+    if pr.get("videoDetails"):
+        _META_CACHE[key] = (pr, now)
+    return pr
 
 
 def get_metadata(
@@ -21,18 +97,16 @@ def get_metadata(
     proxy: str | None = None,
     timeout: int = 30,
 ) -> dict[str, Any]:
-    """
-    Extract comprehensive video metadata without downloading stream payload.
-    """
+    """Extract video metadata without downloading stream payloads."""
     video_id = extract_video_id(url)
     if not video_id:
         raise ValueError(f"Could not extract video ID from URL: {url}")
 
-    page_html = fetch_page(video_id, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
-    pr = get_player_response(page_html)
+    pr = _fetch_player_meta(video_id, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
 
     vd = pr.get("videoDetails", {})
     ps = pr.get("playabilityStatus", {})
+    mf = pr.get("microformat", {}).get("playerMicroformatRenderer", {})
 
     length_sec = int(vd.get("lengthSeconds", 0) or 0)
     thumbs = vd.get("thumbnail", {}).get("thumbnails", [])
@@ -49,7 +123,7 @@ def get_metadata(
         "view_count": int(vd.get("viewCount", 0) or 0),
         "channel_name": vd.get("author", ""),
         "channel_id": vd.get("channelId", ""),
-        "upload_date": vd.get("uploadDate", ""),
+        "upload_date": vd.get("uploadDate") or mf.get("uploadDate", ""),
         "is_live": vd.get("isLive", False),
         "is_private": vd.get("isPrivate", False),
         "playability_status": ps.get("status", ""),
@@ -65,23 +139,34 @@ def list_subtitles(
     proxy: str | None = None,
     timeout: int = 30,
 ) -> dict[str, list[dict[str, Any]]]:
-    """
-    List available closed caption and subtitle tracks for a video.
-    """
+    """List available closed caption and subtitle tracks for a video."""
     video_id = extract_video_id(url)
     if not video_id:
         raise ValueError(f"Could not extract video ID from URL: {url}")
 
-    page_html = fetch_page(video_id, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
-    pr = get_player_response(page_html)
-
+    pr = _fetch_player_meta(video_id, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
     captions_data = pr.get("captions", {}).get("playerCaptionsTracklistRenderer", {})
     caption_tracks = captions_data.get("captionTracks", [])
+
+    if not caption_tracks and "captions" not in pr:
+        try:
+            page_html = fetch_page(video_id, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
+            pr_html = get_player_response(page_html)
+            caption_tracks = (
+                pr_html.get("captions", {})
+                .get("playerCaptionsTracklistRenderer", {})
+                .get("captionTracks", [])
+            )
+        except Exception:
+            pass
 
     results: dict[str, list[dict[str, Any]]] = {}
     for track in caption_tracks:
         code = track.get("languageCode", "")
-        name = track.get("name", {}).get("simpleText", code)
+        name_obj = track.get("name", {})
+        name = name_obj.get("simpleText") or (
+            name_obj.get("runs", [{}])[0].get("text", code) if name_obj.get("runs") else code
+        )
         t_url = track.get("baseUrl", "")
         is_auto = track.get("kind", "") == "asr"
         is_translated = track.get("isTranslated", False)
@@ -106,9 +191,7 @@ def get_thumbnails(
     proxy: str | None = None,
     timeout: int = 30,
 ) -> list[dict[str, Any]]:
-    """
-    Return all standard YouTube image resolution variants for video thumbnail.
-    """
+    """Return standard YouTube thumbnail URL variants for a video ID."""
     vid = extract_video_id(video_id) or video_id
     base_url = f"https://i.ytimg.com/vi/{vid}"
     standard = [
@@ -154,16 +237,66 @@ def download_thumbnail(
         ext = "webp" if prefer_webp else "jpg"
         output = f"{vid}_thumb.{ext}"
 
-    opener = build_opener(cookies_file, proxy)
-    req = urllib.request.Request(
+    _, _, raw = http_request(
         chosen_url,
         headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.youtube.com/"},
+        cookies_file=cookies_file,
+        proxy=proxy,
+        timeout=timeout,
     )
-    with opener.open(req, timeout=timeout) as resp:
-        with open(output, "wb") as f:
-            f.write(resp.read())
+    with open(output, "wb") as f:
+        f.write(raw)
 
     return output
+
+
+def _extract_chapters_from_obj(root: Any) -> list[dict[str, Any]]:
+    chapters: list[dict[str, Any]] = []
+    seen_ch: set[tuple[str, int]] = set()
+
+    def _walk(obj: Any):
+        if isinstance(obj, dict):
+            if "chapterRenderer" in obj:
+                cr = obj["chapterRenderer"]
+                t = cr.get("title", {}).get("simpleText", "") or (
+                    cr.get("title", {}).get("runs", [{}])[0].get("text", "")
+                )
+                st_ms = cr.get("timeRangeStartMillis", 0)
+                sec = int(st_ms // 1000)
+                key = (t, sec)
+                if t and key not in seen_ch:
+                    seen_ch.add(key)
+                    chapters.append({
+                        "title": t,
+                        "start_time": sec,
+                        "start_time_formatted": format_duration(sec),
+                    })
+                return
+            for v in obj.values():
+                _walk(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk(item)
+
+    _walk(root)
+    return chapters
+
+
+def _parse_chapters_from_description(desc: str) -> list[dict[str, Any]]:
+    ts_pattern = re.compile(r"^(\d{1,2}:)?(\d{1,2}):(\d{2})\s+(.+)", re.MULTILINE)
+    parsed: list[dict[str, Any]] = []
+    for m in ts_pattern.finditer(desc):
+        h = int(m.group(1)[:-1]) if m.group(1) else 0
+        minutes = int(m.group(2))
+        sec = int(m.group(3))
+        title = m.group(4).strip()
+        total_sec = h * 3600 + minutes * 60 + sec
+        parsed.append({
+            "title": title,
+            "start_time": total_sec,
+            "start_time_formatted": format_duration(total_sec),
+        })
+    return parsed
 
 
 def get_chapters(
@@ -172,85 +305,76 @@ def get_chapters(
     proxy: str | None = None,
     timeout: int = 30,
 ) -> list[dict[str, Any]]:
-    """Extract chapter markers and timestamps from video player or description."""
+    """Extract chapter markers and timestamps from player data, next API, or description."""
     vid = extract_video_id(video_id) or video_id
-    page_html = fetch_page(vid, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
-    pr = get_player_response(page_html)
+    cache_key = (vid, cookies_file or "", proxy or "")
+    now = time.time()
+    cached = _CHAPTERS_CACHE.get(cache_key)
+    if cached and now - cached[1] < _CACHE_TTL:
+        return cached[0]
 
-    # Strategy 1: Attachable chapters in player response
-    chapters_data = pr.get("chapters", {})
-    if chapters_data:
-        items = chapters_data.get("playerAttachableChaptersRenderer", [])
+    # 1. If metadata is already cached in memory, check it in ~0ms first
+    cached_meta = _META_CACHE.get(cache_key)
+    if cached_meta and now - cached_meta[1] < _CACHE_TTL:
+        pr_cached = cached_meta[0]
+        items = pr_cached.get("chapters", {}).get("playerAttachableChaptersRenderer", [])
         if items:
-            results = []
-            for item in items:
-                cr = item.get("chapterRenderer", {})
-                t = cr.get("title", {}).get("simpleText", "")
-                st_ms = cr.get("timeRangeStartMillis", 0)
-                sec = int(st_ms // 1000)
-                results.append({
-                    "title": t,
-                    "start_time": sec,
-                    "start_time_formatted": format_duration(sec),
-                })
-            if results:
-                return results
+            res = _extract_chapters_from_obj(items)
+            if res:
+                _CHAPTERS_CACHE[cache_key] = (res, now)
+                return res
+        desc_cached = pr_cached.get("videoDetails", {}).get("shortDescription", "")
+        desc_chapters = _parse_chapters_from_description(desc_cached) if desc_cached else []
+        if desc_chapters:
+            _CHAPTERS_CACHE[cache_key] = (desc_chapters, now)
+            return desc_chapters
 
-    # Strategy 2: Parse chapterRenderer from ytInitialData in watch page HTML
-    yt_data_m = re.search(r'ytInitialData\s*=\s*({.+?});\s*</script>', page_html, re.DOTALL)
-    if yt_data_m:
-        try:
-            yt_data = json.loads(yt_data_m.group(1))
-            chapters: list[dict[str, Any]] = []
-            seen_ch: set[tuple[str, int]] = set()
+    # 2. Fast Innertube /next API (shares _NEXT_CACHE with get_related_videos)
+    try:
+        next_data = fetch_next_response(
+            vid,
+            cookies_file=cookies_file,
+            proxy=proxy,
+            timeout=timeout,
+        )
+        res = _extract_chapters_from_obj(next_data) if next_data else []
+        if res:
+            _CHAPTERS_CACHE[cache_key] = (res, now)
+            return res
+    except Exception:
+        pass
 
-            def _walk_chapters(obj: Any):
-                if isinstance(obj, dict):
-                    if "chapterRenderer" in obj:
-                        cr = obj["chapterRenderer"]
-                        t = cr.get("title", {}).get("simpleText", "") or (
-                            cr.get("title", {}).get("runs", [{}])[0].get("text", "")
-                        )
-                        st_ms = cr.get("timeRangeStartMillis", 0)
-                        sec = int(st_ms // 1000)
-                        key = (t, sec)
-                        if t and key not in seen_ch:
-                            seen_ch.add(key)
-                            chapters.append({
-                                "title": t,
-                                "start_time": sec,
-                                "start_time_formatted": format_duration(sec),
-                            })
-                        return
-                    for v in obj.values():
-                        _walk_chapters(v)
-                elif isinstance(obj, list):
-                    for item in obj:
-                        _walk_chapters(item)
+    # 3. Description timestamps / attachable chapters from player JSON
+    try:
+        pr = _fetch_player_meta(vid, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
+        items = pr.get("chapters", {}).get("playerAttachableChaptersRenderer", [])
+        if items:
+            res = _extract_chapters_from_obj(items)
+            if res:
+                _CHAPTERS_CACHE[cache_key] = (res, now)
+                return res
+        desc = pr.get("videoDetails", {}).get("shortDescription", "")
+        desc_chapters = _parse_chapters_from_description(desc) if desc else []
+        if desc_chapters:
+            _CHAPTERS_CACHE[cache_key] = (desc_chapters, now)
+            return desc_chapters
+    except Exception:
+        pass
 
-            _walk_chapters(yt_data)
-            if chapters:
-                return chapters
-        except Exception:
-            pass
+    # 3. Watch HTML fallback
+    try:
+        page_html = fetch_page(vid, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
+        yt_data_m = re.search(r"ytInitialData\s*=\s*({.+?});\s*</script>", page_html, re.DOTALL)
+        if yt_data_m:
+            res = _extract_chapters_from_obj(json.loads(yt_data_m.group(1)))
+            if res:
+                _CHAPTERS_CACHE[cache_key] = (res, now)
+                return res
+    except Exception:
+        pass
 
-    # Strategy 3: Parse description timestamps
-    desc = pr.get("videoDetails", {}).get("shortDescription", "")
-    ts_pattern = re.compile(r'^(\d{1,2}:)?(\d{1,2}):(\d{2})\s+(.+)', re.MULTILINE)
-    parsed_chapters = []
-    for m in ts_pattern.finditer(desc):
-        h = int(m.group(1)[:-1]) if m.group(1) else 0
-        minutes = int(m.group(2))
-        sec = int(m.group(3))
-        title = m.group(4).strip()
-        total_sec = h * 3600 + minutes * 60 + sec
-        parsed_chapters.append({
-            "title": title,
-            "start_time": total_sec,
-            "start_time_formatted": format_duration(total_sec),
-        })
-
-    return parsed_chapters
+    _CHAPTERS_CACHE[cache_key] = ([], now)
+    return []
 
 
 def get_related_videos(
@@ -272,6 +396,12 @@ def get_channel_info(
     timeout: int = 30,
 ) -> dict[str, Any]:
     """Fetch channel name, subscriber count, avatar, and description."""
+    cache_key = (channel_id, cookies_file or "", proxy or "")
+    now = time.time()
+    cached = _CHANNEL_CACHE.get(cache_key)
+    if cached and now - cached[1] < _CACHE_TTL:
+        return cached[0]
+
     if channel_id.startswith(("http://", "https://")):
         url = channel_id
     elif channel_id.startswith("UC"):
@@ -281,21 +411,20 @@ def get_channel_info(
     else:
         url = f"https://www.youtube.com/c/{channel_id}"
 
-    opener = build_opener(cookies_file, proxy)
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/138.0.0.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Referer": "https://www.youtube.com/",
-        },
-    )
-    with opener.open(req, timeout=timeout) as resp:
-        page_html = resp.read().decode("utf-8", errors="replace")
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/138.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Referer": "https://www.youtube.com/",
+    }
+    cookie_hdr, _, _ = load_cookie_data(cookies_file)
+    if cookie_hdr:
+        headers["Cookie"] = cookie_hdr
+
+    _, _, raw = http_request(url, headers=headers, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
+    page_html = raw.decode("utf-8", errors="replace")
 
     info: dict[str, Any] = {"channel_id": channel_id, "url": url}
 
-    # Meta tag parsing
     og_title = re.search(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', page_html)
     if og_title:
         info["name"] = html_module.unescape(og_title.group(1))
@@ -308,15 +437,18 @@ def get_channel_info(
     if og_desc:
         info["description"] = html_module.unescape(og_desc.group(1))
 
-    # Subscriber count from page text
-    sub_m = re.search(r'"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"\}\},"simpleText":"([^"]+)"\}', page_html)
+    sub_m = re.search(
+        r'"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"\}\},"simpleText":"([^"]+)"\}',
+        page_html,
+    )
     if sub_m:
         info["subscriber_count"] = sub_m.group(2)
     else:
-        sub_fallback = re.search(r'([\d\.]+[KMB]?\s+subscribers)', page_html)
+        sub_fallback = re.search(r"([\d\.]+[KMB]?\s+subscribers)", page_html)
         if sub_fallback:
             info["subscriber_count"] = sub_fallback.group(1)
 
+    _CHANNEL_CACHE[cache_key] = (info, now)
     return info
 
 
@@ -337,11 +469,15 @@ def get_channel_avatar(
         clean_name = channel_id.replace("/", "_").replace("@", "")
         output = f"{clean_name}_avatar.jpg"
 
-    opener = build_opener(cookies_file, proxy)
-    req = urllib.request.Request(thumb_url, headers={"User-Agent": "Mozilla/5.0"})
-    with opener.open(req, timeout=timeout) as resp:
-        with open(output, "wb") as f:
-            f.write(resp.read())
+    _, _, raw = http_request(
+        thumb_url,
+        headers={"User-Agent": "Mozilla/5.0"},
+        cookies_file=cookies_file,
+        proxy=proxy,
+        timeout=timeout,
+    )
+    with open(output, "wb") as f:
+        f.write(raw)
     return output
 
 

@@ -31,12 +31,19 @@ _WEB_USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
 )
+_MWEB_USER_AGENT = (
+    "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/138.0.0.0 Mobile Safari/537.36"
+)
 _TV_CLIENT_VERSION = "5.20260707"
 _WEB_CLIENT_VERSION = "2.20260708.00.00"
 
 _TV_CACHE_TTL = 6 * 3600.0
+_DATA_CACHE_TTL = 120.0
 _CACHE_DIR = Path(os.path.expanduser("~/.cache/aytube"))
 _TV_PLAYER_MEM: dict[str, Any] | None = None
+_PLAYLIST_CACHE: dict[tuple[str, int, str, str], tuple[list[dict], float]] = {}
+_NEXT_CACHE: dict[tuple[str, str, str], tuple[dict[str, Any], float]] = {}
 
 # Client profiles for Innertube
 CLIENT_PROFILES = {
@@ -65,6 +72,12 @@ CLIENT_PROFILES = {
         "hl": "en",
         "gl": "US",
     },
+    "MWEB": {
+        "clientName": "MWEB",
+        "clientVersion": _WEB_CLIENT_VERSION,
+        "hl": "en",
+        "gl": "US",
+    },
     "IOS": {
         "clientName": "IOS",
         "clientVersion": "20.10.4",
@@ -73,6 +86,24 @@ CLIENT_PROFILES = {
         "gl": "US",
     },
 }
+
+
+def _build_public_headers(
+    *,
+    user_agent: str = _MWEB_USER_AGENT,
+    client_name_id: str = "2",
+    client_version: str = _WEB_CLIENT_VERSION,
+    origin: str = "https://m.youtube.com",
+) -> dict[str, str]:
+    return {
+        "User-Agent": user_agent,
+        "Accept": "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Content-Type": "application/json",
+        "Origin": origin,
+        "X-Youtube-Client-Name": client_name_id,
+        "X-Youtube-Client-Version": client_version,
+    }
 
 
 def _build_api_headers(
@@ -404,6 +435,49 @@ def _parse_lockup_view_model(lockup: dict[str, Any], seen: set[str]) -> dict[str
     }
 
 
+def _run_text(obj: Any) -> str:
+    """Extract text from either {'simpleText': ...} or {'runs': [{'text': ...}]}."""
+    if not isinstance(obj, dict):
+        return ""
+    simple = obj.get("simpleText")
+    if isinstance(simple, str) and simple:
+        return simple
+    runs = obj.get("runs")
+    if isinstance(runs, list) and runs:
+        return "".join(r.get("text", "") for r in runs if isinstance(r, dict))
+    return ""
+
+
+def _parse_video_context_renderer(vc: dict[str, Any], seen: set[str]) -> dict | None:
+    """Parse an MWEB videoWithContextRenderer or desktop videoRenderer dict."""
+    vid = vc.get("videoId")
+    if not isinstance(vid, str) or len(vid) != 11 or vid in seen:
+        return None
+    seen.add(vid)
+    title = _run_text(vc.get("headline")) or _run_text(vc.get("title"))
+    channel = (
+        _run_text(vc.get("shortBylineText"))
+        or _run_text(vc.get("longBylineText"))
+        or _run_text(vc.get("ownerText"))
+    )
+    duration = _run_text(vc.get("lengthText"))
+    views = (
+        _run_text(vc.get("viewCountText"))
+        or _run_text(vc.get("shortViewCountText"))
+    )
+    thumbs = vc.get("thumbnail", {}).get("thumbnails", [])
+    thumb = thumbs[-1].get("url") if thumbs and isinstance(thumbs[-1], dict) else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+    return {
+        "video_id": vid,
+        "title": title or f"Video {vid}",
+        "url": f"https://www.youtube.com/watch?v={vid}",
+        "channel": channel,
+        "thumbnail": thumb,
+        "duration": duration,
+        "view_count": views,
+    }
+
+
 def fetch_playlist(
     playlist_id: str,
     cookies_file: str | None = None,
@@ -416,6 +490,11 @@ def fetch_playlist(
     """
     clean_id = playlist_id.replace("VL", "")
     browse_id = f"VL{clean_id}"
+    cache_key = (browse_id, max_results, cookies_file or "", proxy or "")
+    now = time.time()
+    cached = _PLAYLIST_CACHE.get(cache_key)
+    if cached and now - cached[1] < _DATA_CACHE_TTL:
+        return cached[0]
 
     headers = _build_api_headers(
         cookies_file,
@@ -478,7 +557,67 @@ def fetch_playlist(
                 walk(item)
 
     walk(data)
-    return videos[:max_results]
+    res = videos[:max_results]
+    if res:
+        _PLAYLIST_CACHE[cache_key] = (res, now)
+    return res
+
+
+def fetch_next_response(
+    video_id: str,
+    cookies_file: str | None = None,
+    proxy: str | None = None,
+    timeout: int = 30,
+) -> dict[str, Any]:
+    """Fetch and cache Innertube /next payload using lightweight MWEB (or WEB with cookies)."""
+    cache_key = (video_id, cookies_file or "", proxy or "")
+    now = time.time()
+    cached = _NEXT_CACHE.get(cache_key)
+    if cached and now - cached[1] < _DATA_CACHE_TTL:
+        return cached[0]
+
+    attempts: list[tuple[dict[str, str], dict[str, Any], str | None]] = []
+    if not cookies_file:
+        attempts.append((
+            _build_public_headers(
+                user_agent=_MWEB_USER_AGENT,
+                client_name_id="2",
+                client_version=_WEB_CLIENT_VERSION,
+                origin="https://m.youtube.com",
+            ),
+            {"videoId": video_id, "context": {"client": CLIENT_PROFILES["MWEB"]}},
+            None,
+        ))
+    attempts.append((
+        _build_api_headers(
+            cookies_file,
+            user_agent=_WEB_USER_AGENT,
+            client_name_id="1",
+            client_version=_WEB_CLIENT_VERSION,
+        ),
+        {"videoId": video_id, "context": {"client": CLIENT_PROFILES["WEB"]}},
+        cookies_file,
+    ))
+
+    for headers, payload, cfile in attempts:
+        try:
+            st, _, raw = http_request(
+                _NEXT_URL,
+                method="POST",
+                headers=headers,
+                body=json.dumps(payload).encode("utf-8"),
+                cookies_file=cfile,
+                proxy=proxy,
+                timeout=timeout,
+            )
+            if st == 200 and raw:
+                data = json.loads(raw.decode("utf-8"))
+                if data:
+                    _NEXT_CACHE[cache_key] = (data, now)
+                    return data
+        except Exception:
+            continue
+    return {}
 
 
 def fetch_related(
@@ -490,32 +629,15 @@ def fetch_related(
 ) -> list[dict]:
     """
     Fetch related/recommended videos for a given video ID via Innertube next API.
-    Supports modern lockupViewModel and classic compactVideoRenderer payloads.
+    Supports MWEB videoWithContextRenderer, lockupViewModel, and compactVideoRenderer payloads.
     """
-    headers = _build_api_headers(
-        cookies_file,
-        user_agent=_WEB_USER_AGENT,
-        client_name_id="1",
-        client_version=_WEB_CLIENT_VERSION,
+    data = fetch_next_response(
+        video_id,
+        cookies_file=cookies_file,
+        proxy=proxy,
+        timeout=timeout,
     )
-
-    body = {
-        "videoId": video_id,
-        "context": {"client": CLIENT_PROFILES["WEB"]},
-    }
-
-    try:
-        _, _, raw = http_request(
-            _NEXT_URL,
-            method="POST",
-            headers=headers,
-            body=json.dumps(body).encode("utf-8"),
-            cookies_file=cookies_file,
-            proxy=proxy,
-            timeout=timeout,
-        )
-        data = json.loads(raw.decode("utf-8"))
-    except Exception:
+    if not data:
         return []
 
     videos: list[dict] = []
@@ -533,6 +655,12 @@ def fetch_related(
         if len(videos) >= max_results:
             return
         if isinstance(obj, dict):
+            vc = obj.get("videoWithContextRenderer")
+            if vc:
+                parsed = _parse_video_context_renderer(vc, seen)
+                if parsed:
+                    videos.append(parsed)
+                return
             lockup = obj.get("lockupViewModel")
             if lockup:
                 parsed = _parse_lockup_view_model(lockup, seen)
@@ -541,26 +669,9 @@ def fetch_related(
                 return
             cvr = obj.get("compactVideoRenderer")
             if cvr:
-                vid = cvr.get("videoId")
-                if vid and vid not in seen and len(vid) == 11:
-                    seen.add(vid)
-                    title = cvr.get("title", {}).get("simpleText") or (
-                        cvr.get("title", {}).get("runs", [{}])[0].get("text", "")
-                    )
-                    channel = cvr.get("shortBylineText", {}).get("runs", [{}])[0].get("text", "")
-                    thumbs = cvr.get("thumbnail", {}).get("thumbnails", [])
-                    thumb = thumbs[-1].get("url") if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-                    duration = cvr.get("lengthText", {}).get("simpleText", "")
-                    views = cvr.get("viewCountText", {}).get("simpleText", "")
-                    videos.append({
-                        "video_id": vid,
-                        "title": title or f"Video {vid}",
-                        "url": f"https://www.youtube.com/watch?v={vid}",
-                        "channel": channel,
-                        "thumbnail": thumb,
-                        "duration": duration,
-                        "view_count": views,
-                    })
+                parsed = _parse_video_context_renderer(cvr, seen)
+                if parsed:
+                    videos.append(parsed)
                 return
             for v in obj.values():
                 _walk_related(v)
@@ -568,7 +679,7 @@ def fetch_related(
             for item in obj:
                 _walk_related(item)
 
-    _walk_related(secondary)
+    _walk_related(secondary or data)
 
     if not videos:
         def walk(obj: Any):

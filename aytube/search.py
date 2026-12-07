@@ -1,69 +1,32 @@
 """
-aytube.search - YouTube search query parser.
+aytube.search - YouTube search query parser (Innertube JSON + HTML fallback).
 """
 
 from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.parse
-import urllib.request
 from typing import Any
 
-from .utils import build_opener
+from .innertube import (
+    _MWEB_USER_AGENT,
+    _WEB_CLIENT_VERSION,
+    _WEB_USER_AGENT,
+    CLIENT_PROFILES,
+    _build_api_headers,
+    _build_public_headers,
+    _parse_video_context_renderer,
+)
+from .utils import http_request, load_cookie_data
+
+_SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+_SEARCH_CACHE_TTL = 120.0
+_SEARCH_CACHE: dict[tuple[str, int, str, str], tuple[list[dict[str, Any]], float]] = {}
 
 
-def search(
-    query: str,
-    cookies_file: str | None = None,
-    proxy: str | None = None,
-    timeout: int = 30,
-    max_results: int = 20,
-) -> list[dict[str, Any]]:
-    """
-    Search YouTube videos by keyword or phrase.
-    """
-    search_url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
-    opener = build_opener(cookies_file, proxy)
-    req = urllib.request.Request(
-        search_url,
-        headers={
-            "User-Agent": (
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
-            ),
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.5",
-            "Referer": "https://www.youtube.com/",
-        },
-    )
-
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            page_html = resp.read().decode("utf-8", errors="replace")
-    except Exception:
-        return []
-
-    # Extract ytInitialData
-    data = None
-    m = re.search(r'ytInitialData\s*=\s*({.+?});\s*</script>', page_html, re.DOTALL)
-    if m:
-        try:
-            data = json.loads(m.group(1))
-        except json.JSONDecodeError:
-            pass
-
-    if not data:
-        m2 = re.search(r'ytInitialData\s*=\s*({.+?});', page_html, re.DOTALL)
-        if m2:
-            try:
-                data = json.loads(m2.group(1))
-            except json.JSONDecodeError:
-                pass
-
-    if not data:
-        return []
-
+def _parse_video_renderers(data: Any, max_results: int) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
 
@@ -71,26 +34,13 @@ def search(
         if len(results) >= max_results:
             return
         if isinstance(obj, dict):
-            if "videoRenderer" in obj:
-                vr = obj["videoRenderer"]
-                vid = vr.get("videoId")
-                if vid and len(vid) == 11 and vid not in seen:
-                    seen.add(vid)
-                    title = _extract_title(vr)
-                    thumb = _extract_thumb(vr)
-                    duration = vr.get("lengthText", {}).get("simpleText", "")
-                    views = vr.get("viewCountText", {}).get("simpleText", "") or vr.get("shortViewCountText", {}).get("simpleText", "")
-                    channel = _extract_channel(vr)
-                    results.append({
-                        "video_id": vid,
-                        "title": title or f"Video {vid}",
-                        "url": f"https://www.youtube.com/watch?v={vid}",
-                        "channel": channel,
-                        "thumbnail": thumb,
-                        "duration": duration,
-                        "view_count": views,
-                    })
-                return
+            for key in ("videoWithContextRenderer", "videoRenderer"):
+                renderer = obj.get(key)
+                if renderer:
+                    parsed = _parse_video_context_renderer(renderer, seen)
+                    if parsed:
+                        results.append(parsed)
+                    return
             for v in obj.values():
                 walk(v)
         elif isinstance(obj, list):
@@ -101,24 +51,100 @@ def search(
     return results[:max_results]
 
 
-def _extract_title(vr: dict) -> str:
-    title_obj = vr.get("title", {})
-    runs = title_obj.get("runs", [])
-    if runs and isinstance(runs[0], dict):
-        return runs[0].get("text", "")
-    return title_obj.get("simpleText", "")
+def search(
+    query: str,
+    cookies_file: str | None = None,
+    proxy: str | None = None,
+    timeout: int = 30,
+    max_results: int = 20,
+) -> list[dict[str, Any]]:
+    """Search YouTube videos by keyword or phrase."""
+    cache_key = (query, max_results, cookies_file or "", proxy or "")
+    now = time.time()
+    cached = _SEARCH_CACHE.get(cache_key)
+    if cached and now - cached[1] < _SEARCH_CACHE_TTL:
+        return cached[0]
 
+    attempts: list[tuple[dict[str, str], dict[str, Any], str | None]] = []
+    if not cookies_file:
+        attempts.append((
+            _build_public_headers(
+                user_agent=_MWEB_USER_AGENT,
+                client_name_id="2",
+                client_version=_WEB_CLIENT_VERSION,
+                origin="https://m.youtube.com",
+            ),
+            {
+                "query": query,
+                "params": "EgIQAQ%3D%3D",
+                "context": {"client": CLIENT_PROFILES["MWEB"]},
+            },
+            None,
+        ))
+    attempts.append((
+        _build_api_headers(
+            cookies_file,
+            user_agent=_WEB_USER_AGENT,
+            client_name_id="1",
+            client_version=_WEB_CLIENT_VERSION,
+        ),
+        {
+            "query": query,
+            "params": "EgIQAQ%3D%3D",
+            "context": {"client": CLIENT_PROFILES["WEB"]},
+        },
+        cookies_file,
+    ))
 
-def _extract_thumb(vr: dict) -> str:
-    thumbs = vr.get("thumbnail", {}).get("thumbnails", [])
-    if thumbs and isinstance(thumbs[-1], dict):
-        return thumbs[-1].get("url", "")
-    return ""
+    results: list[dict[str, Any]] = []
+    for headers, body, cfile in attempts:
+        try:
+            _, _, raw = http_request(
+                _SEARCH_URL,
+                method="POST",
+                headers=headers,
+                body=json.dumps(body).encode("utf-8"),
+                cookies_file=cfile,
+                proxy=proxy,
+                timeout=timeout,
+            )
+            data = json.loads(raw.decode("utf-8"))
+            results = _parse_video_renderers(data, max_results) if data else []
+            if results:
+                break
+        except Exception:
+            continue
 
+    # 2. HTML fallback if Innertube returned empty
+    if not results:
+        search_url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
+        html_headers = {
+            "User-Agent": _WEB_USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.5",
+            "Referer": "https://www.youtube.com/",
+        }
+        cookie_hdr, _, _ = load_cookie_data(cookies_file)
+        if cookie_hdr:
+            html_headers["Cookie"] = cookie_hdr
+        try:
+            _, _, raw_html = http_request(
+                search_url,
+                headers=html_headers,
+                cookies_file=cookies_file,
+                proxy=proxy,
+                timeout=timeout,
+            )
+            page_html = raw_html.decode("utf-8", errors="replace")
+            m = re.search(r"ytInitialData\s*=\s*({.+?});\s*</script>", page_html, re.DOTALL)
+            if not m:
+                m = re.search(r"ytInitialData\s*=\s*({.+?});", page_html, re.DOTALL)
+            if m:
+                data = json.loads(m.group(1))
+                results = _parse_video_renderers(data, max_results)
+        except Exception:
+            results = []
 
-def _extract_channel(vr: dict) -> str:
-    for k in ("longBylineText", "shortBylineText", "ownerText"):
-        runs = vr.get(k, {}).get("runs", [])
-        if runs and isinstance(runs[0], dict):
-            return runs[0].get("text", "")
-    return ""
+    if results:
+        _SEARCH_CACHE[cache_key] = (results, now)
+    return results
