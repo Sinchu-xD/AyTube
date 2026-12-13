@@ -1,0 +1,499 @@
+"use strict";
+
+const playground = document.querySelector("#playground");
+const editor = document.querySelector("#builder-form");
+const checkButton = document.querySelector("#check-command");
+const runnerStatus = document.querySelector("#runner-status");
+const consolePanel = document.querySelector("#command-result");
+const consoleOutput = document.querySelector("#console-output");
+const resultSource = document.querySelector("#result-source");
+const resultStatus = document.querySelector("#result-status");
+const resultExit = document.querySelector("#result-exit");
+const resultDuration = document.querySelector("#result-duration");
+const resultFiles = document.querySelector("#result-files");
+const historyList = document.querySelector("#run-history");
+const historyEmpty = document.querySelector("#history-empty");
+const clearHistory = document.querySelector("#clear-history");
+const sourceTabs = document.querySelectorAll("#source-tabs button");
+const builderCode = document.querySelector("#builder-code");
+const note = document.querySelector("#builder-note");
+const targetLabel = document.querySelector("#b-target-label");
+const targetField = document.querySelector("#target-field");
+const fields = {};
+for (const input of editor.querySelectorAll("[id^=b-]")) {
+  if (input.matches("input, select")) fields[input.id.slice(2)] = input;
+}
+
+const DEFAULT_VIDEO = "dQw4w9WgXcQ";
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const CONFIG = new Set(["show", "setup", "help", "version"]);
+const MEDIA = new Set(["get", "download", "resume", "batch"]);
+const TRANSFERS = new Set(["download", "resume", "batch"]);
+const OUTPUT = { download: "downloads/", resume: "partial-video.mp4", batch: "downloads/", thumb: "thumbnail.jpg" };
+const JSON_OUTPUT = new Set(["get", "list", "batch", "info", "search", "subs", "chapters", "related"]);
+const API_FUNCTIONS = {
+  list: "list_formats", info: "get_metadata", search: "search", subs: "list_subtitles",
+  chapters: "get_chapters", related: "get_related_videos", thumb: "download_thumbnail",
+};
+const WORKBENCH_VERSION = document.querySelector(".version-pill").textContent.trim().replace(/^v/, "");
+const runs = [];
+let runnerAvailable = false;
+let detectingRunner = false;
+let language = "shell";
+let running = false;
+
+function extractVideoId(text) {
+  if (VIDEO_ID.test(text)) return text;
+  try {
+    const url = new URL(text);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    const path = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
+    let id;
+    if (url.hostname === "youtu.be" && path.length === 1) {
+      id = path[0];
+    } else if (["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(url.hostname)) {
+      if (path[0] === "watch" && path.length === 1) id = url.searchParams.get("v");
+      else if (["shorts", "embed", "live", "v"].includes(path[0]) && path.length === 2) id = path[1];
+    }
+    return id && VIDEO_ID.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function shellQuote(text) {
+  const value = String(text);
+  if (/^[A-Za-z0-9_./@%+=:,-]+$/.test(value)) return value;
+  return "'" + value.replaceAll("'", "'\"'\"'") + "'";
+}
+
+function state() {
+  const command = fields.cmd.value;
+  const target = fields.target.value.trim();
+  const batch = command === "batch" ? target.split(/[,\n]/).map(text => text.trim()).filter(Boolean) : [];
+  const itag = MEDIA.has(command) && fields.itag.value ? Number(fields.itag.value) : null;
+  const audio = (MEDIA.has(command) || command === "list") && fields.audio.checked;
+  const quality = MEDIA.has(command) && itag === null ? fields.quality.value : "";
+  const defaultItag = TRANSFERS.has(command) && !quality && itag === null ? (audio ? 140 : 18) : itag;
+  return {
+    command, target, batch, itag: defaultItag, quality, audio,
+    json: JSON_OUTPUT.has(command) && fields.json.checked,
+    noVerify: ["get", "resume"].includes(command) && fields.noverify.checked,
+    quiet: command in OUTPUT && fields.quiet.checked,
+    verbose: !CONFIG.has(command) && fields.verbose.checked,
+    limit: Number(fields.max.value || 5),
+    workers: Number(fields.workers.value || 2),
+    output: command in OUTPUT ? fields.output.value.trim() : "",
+    cookies: !CONFIG.has(command) ? fields.cookies.value.trim() : "",
+    proxy: !CONFIG.has(command) ? fields.proxy.value.trim() : "",
+  };
+}
+
+function shellSource(config) {
+  const command = config.command;
+  if (command === "version" || command === "help") return "aytube --" + command;
+  if (CONFIG.has(command)) return "aytube " + command;
+  const args = [];
+  if (config.itag !== null) args.push("-f", config.itag);
+  else if (config.quality) args.push("-q", config.quality);
+  if (config.audio) args.push("-a");
+  if (command in OUTPUT) args.push("-o", config.output || OUTPUT[command]);
+  if (command === "batch") args.push("-n", config.workers);
+  if (command === "search" || command === "related") args.push("-N", config.limit);
+  if (config.cookies) args.push("-c", config.cookies);
+  if (config.proxy) args.push("-p", config.proxy);
+  if (config.noVerify) args.push("--no-verify");
+  if (config.json) args.push("--json");
+  if (config.quiet) args.push("--quiet");
+  if (config.verbose) args.push("--verbose");
+  const target = command === "batch" ? "urls.txt" : config.target;
+  const argv = target.startsWith("-")
+    ? ["aytube", ...args, "--", command, target]
+    : ["aytube", command, target, ...args];
+  const preview = argv.map(shellQuote).join(" ");
+  if (command !== "batch") return preview;
+  return "printf '%s\\n' " + config.batch.map(shellQuote).join(" ") + " > urls.txt\n" + preview;
+}
+
+function pythonSource(config) {
+  const command = config.command;
+  if (command === "version") return "from aytube import __version__\n\nprint(__version__)";
+  if (command === "help") return "from aytube.__main__ import build_parser\n\nbuild_parser().print_help()";
+  if (CONFIG.has(command)) {
+    const action = command === "setup" ? "setup_wizard" : "show_config";
+    return "from aytube import " + action + "\n\n" + action + "()";
+  }
+  const common = [];
+  if (config.cookies) common.push("cookies_file=" + JSON.stringify(config.cookies));
+  if (config.proxy) common.push("proxy=" + JSON.stringify(config.proxy));
+  const target = JSON.stringify(config.target);
+  const quality = config.itag !== null ? String(config.itag) : JSON.stringify(config.quality || "best");
+  const selection = [...common, "quality=" + quality];
+  if (config.audio) selection.push("audio_only=True");
+  const extraction = config.noVerify ? [...selection, "verify=False"] : selection;
+  const output = JSON.stringify(config.output || OUTPUT[command]);
+  const quiet = config.quiet ? ["quiet=True"] : [];
+  const call = (name, args) => name + "(" + args.join(", ") + ")";
+  const example = (name, args) => "from aytube import " + name + "\n\nresult = " + call(name, args) + "\nprint(result)";
+  if (command === "get") {
+    return "from aytube import get_stream_url\n\nstream = " + call("get_stream_url", [target, ...extraction]) +
+      "\nprint(stream.itag, stream.quality, stream.url)";
+  }
+  if (command === "download") return example("download", [target, "output=" + output, ...selection, ...quiet]);
+  if (command === "batch") {
+    return example("batch_download", [
+      JSON.stringify(config.batch), "output_dir=" + output, "concurrent=" + config.workers, ...selection, ...quiet,
+    ]);
+  }
+  if (command === "resume") {
+    return "from aytube import download_with_resume, get_stream_url\n\nstream = " +
+      call("get_stream_url", [target, ...extraction]) + "\npath = " +
+      call("download_with_resume", ["stream.url", "output=" + output, ...common, ...quiet]) + "\nprint(path)";
+  }
+  if (command === "list" && config.audio) common.push("audio_only=True");
+  if (command === "search" || command === "related") common.push("max_results=" + config.limit);
+  if (command === "thumb") common.push("output=" + output);
+  return example(API_FUNCTIONS[command], [target, ...common]);
+}
+
+function updateBuilder() {
+  const config = state();
+  targetField.hidden = CONFIG.has(config.command);
+  fields.target.required = !targetField.hidden;
+  fields.target.disabled = targetField.hidden;
+  targetLabel.textContent = config.command === "search" ? "Search query" :
+    config.command === "batch" ? "Video IDs or URLs, comma-separated" : "Video ID or URL";
+  for (const label of editor.querySelectorAll("[data-commands]")) {
+    label.hidden = !label.dataset.commands.split(" ").includes(config.command);
+    for (const input of label.querySelectorAll("input, select")) input.disabled = label.hidden;
+  }
+  const code = language === "python" ? pythonSource(config) : shellSource(config);
+  const tokens = language === "python" ? /"(?:\\.|[^"\\])*"|\b(?:from|import|True|False)\b/g : /\baytube\b|(?:^|\s)--?[\w-]+/g;
+  writeTokens(builderCode, code, tokens, match => match.trim().startsWith("-") ? "json-literal" : "json-key");
+  const scratchNotice = runnerAvailable && (config.cookies || config.proxy || config.output);
+  note.hidden = !scratchNotice;
+  if (scratchNotice) note.textContent = "Copied code uses these settings. Local checks use guest access and temporary output paths.";
+}
+
+function applyPreset(command) {
+  editor.reset();
+  fields.cmd.value = command;
+  fields.target.value = command === "search" ? "lofi hip hop" :
+    command === "batch" ? "jNQXAC9IVRw, aqz-KE-bpKQ" :
+    TRANSFERS.has(command) ? "jNQXAC9IVRw" : DEFAULT_VIDEO;
+  if (command === "get") fields.itag.value = "251";
+  updateBuilder();
+}
+
+// Fixture output is illustrative and never reports an exit code or execution time.
+const EXAMPLES = {
+  get: { itag: 251, quality: "high", container: "webm", audio_codec: "opus", url: "https://example.invalid/videoplayback" },
+  list: [{ itag: 18, quality: "360p", container: "mp4" }, { itag: 251, quality: "high", container: "webm" }],
+  info: { title: "Example video", channel_name: "Example channel", duration: 212, view_count: 1200 },
+  search: [{ title: "Example search result", video_id: "dQw4w9WgXcQ", duration: "3:32" }],
+  related: [{ title: "Example related video", video_id: "jNQXAC9IVRw" }],
+  subs: { en: [{ lang_name: "English", is_auto: false }] },
+  chapters: [{ title: "Introduction", start_time: 0, start_time_formatted: "0:00" }],
+  batch: [{ url: "jNQXAC9IVRw", success: true, path: "downloads/Example.mp4" }],
+  download: "Fetching a video stream…\nSaved to: downloads/Example.mp4",
+  resume: "Prepared a 1024-byte partial file for the resume check.\nSaved to: resumed-stream",
+  thumb: "Saved thumbnail to: thumbnail.jpg",
+  setup: "Cookies file path []:\nDefault proxy []:\nDefault quality [best]:\nConfiguration saved.",
+  show: "aytube configuration:\n  default_quality: best\n  default_timeout: 30\n  verify_streams: True",
+  version: "aytube " + WORKBENCH_VERSION,
+  help: "usage: aytube [--version] [-h] [-q QUALITY] [-a] [-j] ... [command] [target]\n\nCommands: get, list, download, info, subs, search, thumb, chapters, related, batch, resume, setup, show",
+};
+
+function exampleOutput(config) {
+  const output = EXAMPLES[config.command];
+  if (typeof output === "string") return output;
+  if (config.json) return JSON.stringify(output, null, 2);
+  if (config.command === "get") return output.url;
+  if (config.command === "list") return "ITAG   RES    FORMAT\n  18   360p   mp4\n 251   high   webm";
+  if (config.command === "info") return "Title:    " + output.title + "\nChannel:  " + output.channel_name;
+  if (config.command === "subs") return "en: English";
+  if (config.command === "batch") return "Completed: 1/1 successful.";
+  return output.map(row => row.start_time_formatted ? row.start_time_formatted + "  " + row.title : row.title).join("\n");
+}
+
+function writeTokens(element, text, pattern, className) {
+  const fragment = document.createDocumentFragment();
+  let start = 0;
+  for (const match of text.matchAll(pattern)) {
+    const token = document.createElement("span");
+    token.className = className(match[0]);
+    token.textContent = match[0];
+    fragment.append(text.slice(start, match.index), token);
+    start = match.index + match[0].length;
+  }
+  fragment.append(text.slice(start));
+  element.replaceChildren(fragment);
+}
+
+function formatOutput(text) {
+  try {
+    JSON.parse(text);
+  } catch {
+    consoleOutput.textContent = text;
+    return;
+  }
+  const pattern = /"(?:\\.|[^"\\])*"(?:\s*:)?|\b(?:true|false|null|-?\d+(?:\.\d+)?)\b/g;
+  writeTokens(consoleOutput, text, pattern, match => match.endsWith(":") ? "json-key" :
+    match.startsWith('"') ? "json-string" : "json-literal");
+}
+
+function showResult(run) {
+  resultSource.textContent = run.example ? "Illustrative output. No CLI process ran." :
+    run.failed ? "The command check could not complete." : "Actual output from the local AyTube CLI.";
+  resultStatus.textContent = run.example ? "Example" : run.failed || run.exitCode !== 0 ? "Failed" : "Passed";
+  resultStatus.dataset.state = run.example ? "example" : run.failed || run.exitCode !== 0 ? "fail" : "pass";
+  resultExit.hidden = !Number.isInteger(run.exitCode);
+  resultExit.textContent = resultExit.hidden ? "" : "Exit " + run.exitCode;
+  resultDuration.hidden = !Number.isFinite(run.elapsedMs);
+  resultDuration.textContent = resultDuration.hidden ? "" : run.elapsedMs + " ms";
+  document.querySelector("#console-command").textContent = "$ " + run.commandLine;
+  const stdout = run.stdout?.trimEnd();
+  const stderr = run.stderr?.trimEnd();
+  const output = [stdout, stderr && "stderr\n" + stderr].filter(Boolean).join("\n\n");
+  formatOutput(output || "Command completed with no output.");
+  document.querySelector("#copy-result").disabled = !output;
+  const files = run.files || [];
+  resultFiles.hidden = files.length === 0;
+  resultFiles.replaceChildren(...files.map(file => {
+    const row = document.createElement("li");
+    const name = document.createElement("code");
+    name.textContent = file.name;
+    row.append(name, " · " + new Intl.NumberFormat().format(file.bytes) + " bytes");
+    return row;
+  }));
+}
+
+function renderHistory() {
+  historyEmpty.hidden = runs.length > 0;
+  clearHistory.disabled = runs.length === 0;
+  historyList.replaceChildren(...runs.map(run => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    const label = document.createElement("code");
+    label.textContent = run.name;
+    const badge = document.createElement("span");
+    badge.textContent = run.example ? "Example" : run.failed ? "Error" : "Exit " + run.exitCode;
+    button.append(label, badge);
+    button.addEventListener("click", () => { if (!running) showResult(run); });
+    item.append(button);
+    return item;
+  }));
+}
+
+async function runCheck() {
+  if (running || detectingRunner || !editor.reportValidity()) return;
+  const config = state();
+  const commandLine = shellSource(config);
+  const upload = { command: config.command, target: config.target, itag: config.itag, quality: config.quality,
+    audio: config.audio, json: config.json, noVerify: config.noVerify, limit: config.limit,
+    workers: config.workers, quiet: config.quiet, verbose: config.verbose };
+  let run = { name: config.command, commandLine };
+  if (!runnerAvailable) {
+    const invalid = config.command === "batch"
+      ? config.batch.length === 0 || config.batch.length > 3 || config.batch.some(value => !extractVideoId(value))
+      : !CONFIG.has(config.command) && config.command !== "search" && !extractVideoId(config.target);
+    run = invalid
+      ? { ...run, failed: true, stdout: "Enter a YouTube video ID or URL. Batch examples accept up to three comma-separated videos." }
+      : { ...run, example: true, stdout: exampleOutput(config) };
+  } else {
+    running = true;
+    checkButton.disabled = true;
+    consolePanel.setAttribute("aria-busy", "true");
+    resultStatus.dataset.state = "running";
+    resultStatus.textContent = "Running";
+    resultSource.textContent = "Executing AyTube in the local playground.";
+    resultExit.hidden = resultDuration.hidden = resultFiles.hidden = true;
+    document.querySelector("#copy-result").disabled = true;
+    document.querySelector("#console-command").textContent = "$ " + commandLine;
+    consoleOutput.textContent = "Waiting for the local CLI…";
+    try {
+      const response = await fetch("/api/playground/run", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(upload), signal: AbortSignal.timeout(158000),
+      });
+      const data = await response.json();
+      if (!response.ok || data.source !== "local-cli") throw new Error(data.error || "The local runner returned an invalid response.");
+      run = { ...run, ...data, commandLine: data.argv.map(shellQuote).join(" ") };
+    } catch (error) {
+      run = { ...run, failed: true, stdout: error.message };
+    } finally {
+      checkButton.disabled = false;
+      running = false;
+      consolePanel.removeAttribute("aria-busy");
+    }
+  }
+  runs.unshift(run);
+  if (runs.length > 6) runs.pop();
+  renderHistory();
+  showResult(run);
+}
+
+for (const event of ["input", "change"]) {
+  editor.addEventListener(event, eventInfo => {
+    if (eventInfo.target === fields.cmd) {
+      const command = fields.cmd.value;
+      if (command === "search") fields.target.value = "lofi hip hop";
+      else if (command === "batch") fields.target.value = "jNQXAC9IVRw, aqz-KE-bpKQ";
+      else if (fields.target.value === "lofi hip hop" || fields.target.value.includes(",")) fields.target.value = DEFAULT_VIDEO;
+    }
+    updateBuilder();
+  });
+}
+for (const button of sourceTabs) {
+  button.addEventListener("click", () => {
+    language = button.dataset.source;
+    window.AyTubeDocs.activate(sourceTabs, button);
+    updateBuilder();
+  });
+}
+for (const button of document.querySelectorAll("[data-preset]")) {
+  button.addEventListener("click", () => applyPreset(button.dataset.preset));
+}
+for (const button of document.querySelectorAll("[data-check-command]")) {
+  button.hidden = false;
+  button.setAttribute("aria-label", "Check aytube " + button.dataset.checkCommand);
+  button.addEventListener("click", () => {
+    if (running) return;
+    applyPreset(button.dataset.checkCommand);
+    playground.scrollIntoView({ block: "start" });
+    checkButton.focus({ preventScroll: true });
+    editor.requestSubmit();
+  });
+}
+editor.addEventListener("submit", event => {
+  event.preventDefault();
+  runCheck();
+});
+editor.addEventListener("keydown", event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    if (!running) editor.requestSubmit();
+  }
+});
+document.querySelector("#reset-builder").addEventListener("click", () => {
+  editor.reset();
+  updateBuilder();
+});
+clearHistory.addEventListener("click", () => {
+  runs.length = 0;
+  renderHistory();
+});
+
+async function detectRunner() {
+  if (location.protocol !== "http:" || location.hostname !== "127.0.0.1") return;
+  detectingRunner = true;
+  runnerStatus.textContent = "Checking local runner";
+  checkButton.disabled = true;
+  try {
+    const response = await fetch("/api/playground/status", { signal: AbortSignal.timeout(4000), cache: "no-store" });
+    if (!response.ok) throw new Error();
+    const status = await response.json();
+    if (status.source !== "local-cli") throw new Error();
+    runnerAvailable = true;
+    runnerStatus.dataset.state = "live";
+    runnerStatus.textContent = "Local CLI · " + status.version;
+    document.querySelector("#open-local-playground").href = location.origin + "/#playground";
+    resultSource.textContent = "Connected to local AyTube. FFmpeg " + (status.ffmpeg ? "available" : "missing") +
+      " · Node.js " + (status.node ? "available" : "missing") + ".";
+  } catch {
+    runnerStatus.textContent = "Examples available";
+  } finally {
+    detectingRunner = false;
+    checkButton.disabled = false;
+    updateBuilder();
+  }
+}
+updateBuilder();
+detectRunner();
+
+async function jsonProbe(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(7000), credentials: "omit" });
+  if (!response.ok) throw new Error("HTTP " + response.status);
+  return response.json();
+}
+
+function thumbnailProbe(id) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    const finish = (callback, value) => {
+      clearTimeout(timer);
+      image.onload = image.onerror = null;
+      callback(value);
+    };
+    const timer = setTimeout(() => finish(reject, new Error("Timed out")), 7000);
+    image.onload = () => {
+      if (image.naturalWidth < 320) finish(reject, new Error("Only a placeholder was returned"));
+      else finish(resolve, image);
+    };
+    image.onerror = () => finish(reject, new Error("Image request failed"));
+    image.referrerPolicy = "no-referrer";
+    image.src = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+  });
+}
+
+const browserForm = document.querySelector("#browser-checks");
+const browserMessage = document.querySelector("#probe-message");
+const probeImage = document.querySelector("#probe-image");
+browserForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const id = extractVideoId(document.querySelector("#live-video-input").value.trim());
+  if (!id) {
+    browserMessage.textContent = "Enter a valid YouTube video ID or URL.";
+    return;
+  }
+  const submit = browserForm.querySelector("button");
+  if (submit.disabled) return;
+  submit.disabled = true;
+  probeImage.replaceChildren();
+  probeImage.hidden = true;
+  browserMessage.textContent = "Checking live browser endpoints for " + id + "…";
+  const watchUrl = "https://www.youtube.com/watch?v=" + id;
+  const probes = [
+    ["oembed", "video", async () => {
+      const video = await jsonProbe("https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent(watchUrl));
+      return [video.title, video.author_name].filter(Boolean).join(" · ");
+    }],
+    ["thumbs", "thumbs", async () => {
+      const image = await thumbnailProbe(id);
+      image.alt = "YouTube thumbnail for " + id;
+      probeImage.append(image);
+      probeImage.hidden = false;
+      return image.naturalWidth + " × " + image.naturalHeight;
+    }],
+    ["github", "github", async () => {
+      const repo = await jsonProbe("https://api.github.com/repos/Sinchu-xD/AyTube");
+      return repo.full_name + " · " + repo.default_branch + " · " + repo.stargazers_count + " stars";
+    }],
+    ["pypi", "pypi", async () => {
+      const data = await jsonProbe("https://pypi.org/pypi/aytube/json");
+      return "aytube " + data.info.version + " · Python " + data.info.requires_python;
+    }],
+  ];
+  const results = await Promise.all(probes.map(async ([statusId, detailsId, check]) => {
+    const status = document.getElementById("status-" + statusId);
+    const details = document.getElementById("probe-" + detailsId);
+    status.dataset.state = "running";
+    status.textContent = "Checking";
+    details.textContent = "Waiting for response…";
+    const start = performance.now();
+    try {
+      details.textContent = await check();
+      status.textContent = Math.round(performance.now() - start) + " ms";
+      status.dataset.state = "pass";
+      return true;
+    } catch (error) {
+      status.textContent = "Unavailable";
+      status.dataset.state = "fail";
+      details.textContent = error instanceof TypeError ? "Request unavailable in this browser." : error.message;
+      return false;
+    }
+  }));
+  browserMessage.textContent = results.filter(Boolean).length + " of " + results.length + " browser checks responded.";
+  submit.disabled = false;
+});

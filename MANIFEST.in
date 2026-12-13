@@ -7,7 +7,7 @@ recursive-include assets *.svg
 recursive-include examples *.py
 recursive-include tests *.py *.sh
 include extension/README.md extension/manifest.json extension/popup.html extension/popup.js extension/extension.zip
-include docs/.nojekyll docs/index.html docs/styles.css docs/docs.js
+include docs/.nojekyll docs/index.html docs/styles.css docs/docs.js docs/playground.js
 
 # Exclude user credentials, temporary files, and media artifacts
 exclude *cookie*.txt

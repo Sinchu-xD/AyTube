@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="AyTube v2.2.4 documentation: neon glass interactive CLI builder, Python API code cards, live browser checks, and verified YouTube stream extraction results.">
+  <meta name="description" content="AyTube developer documentation with an interactive CLI playground, live local command results, Python examples, and browser service checks.">
   <title>AyTube Documentation — Stream Extractor &amp; Range Downloader</title>
   <link rel="stylesheet" href="styles.css">
   <script defer src="docs.js"></script>
+  <script defer src="playground.js"></script>
 </head>
 <body>
   <div class="rgb-progress" id="rgb-progress" aria-hidden="true"></div>
@@ -26,7 +27,7 @@
       <span class="version-pill">v2.2.4</span>
     </a>
     <span class="top-divider" aria-hidden="true"></span>
-    <span class="top-label">Docs &amp; Live Lab</span>
+    <span class="top-label">Developer docs</span>
 
     <div class="top-actions">
       <button class="search-trigger" type="button" id="open-search" hidden>
@@ -46,92 +47,194 @@
   <div class="layout" id="overview">
     <aside class="sidebar">
       <nav class="side-nav" aria-label="Documentation">
-        <p>START HERE</p>
+        <p>WORKSPACE</p>
         <a href="#overview" aria-current="location">Overview</a>
+        <a href="#playground">Command playground</a>
+        <a href="#live-check">Browser checks</a>
+        <p>REFERENCE</p>
         <a href="#installation">Installation</a>
         <a href="#quick-start">Quick start</a>
-
-        <p>INTERACTIVE</p>
-        <a href="#playground">Command Builder</a>
-        <a href="#live-check">Live Check &amp; Results</a>
-
-        <p>REFERENCE</p>
         <a href="#cli">CLI commands</a>
         <a href="#options">CLI options</a>
         <a href="#python-api">Python API</a>
-
-        <p>RESOURCES</p>
+        <p>SUPPORT</p>
         <a href="#configuration">Configuration</a>
         <a href="#troubleshooting">Troubleshooting</a>
         <a href="#testing">Testing</a>
         <a href="#changelog">Changelog</a>
       </nav>
-
-      <div class="sidebar-status glass-card" id="sidebar-status">
-        <div class="status-row">
-          <span class="pulse-dot" aria-hidden="true"></span>
-          <span>Live Telemetry</span>
-        </div>
-        <div class="status-meta">
-          <span>Repo: <code>2.2.4</code></span>
-          <span>PyPI: <code id="sidebar-pypi">checking…</code></span>
-        </div>
-      </div>
-
       <a class="sidebar-package" href="https://pypi.org/project/aytube/" target="_blank" rel="noopener">
         AyTube on PyPI <span aria-hidden="true">↗</span>
       </a>
     </aside>
 
     <main id="main" class="content">
-      <section class="hero glass-rgb reveal is-visible">
+      <section class="hero glass-rgb" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="eyebrow">
-            <span class="pulse-dot" aria-hidden="true"></span>
-            PURE STDLIB · PYTHON 3.10+ · TVHTML5 + WEB CIPHER
-          </p>
-          <h1 class="rgb-text">AyTube</h1>
+          <p class="eyebrow"><span class="hero-signal" aria-hidden="true"></span> Python library and CLI</p>
+          <h1 id="hero-title">YouTube media<br><span class="hero-accent">in your terminal.</span></h1>
           <p class="hero-description">
-            Zero-dependency Python library &amp; CLI to extract direct YouTube stream URLs, download 4K/Opus media via 2 MB HTTP Range chunks, mux with FFmpeg, and inspect metadata.
+            Extract playable stream URLs, download video and audio, and inspect metadata with AyTube. Build a command and see its output from your own checkout.
           </p>
           <div class="hero-actions">
-            <a class="button primary rgb-glow" href="#live-check">
-              Run Live Check <span aria-hidden="true">⚡</span>
-            </a>
-            <a class="button secondary" href="#playground">Command Builder</a>
-            <a class="button ghost" href="#installation">Install v2.2.4</a>
+            <a class="button primary" href="#playground">Open playground <span aria-hidden="true">↗</span></a>
+            <a class="button secondary" href="#installation">Install AyTube</a>
           </div>
-          <div class="hero-stats">
-            <div class="stat-chip"><strong>0</strong><span>Python Deps</span></div>
-            <div class="stat-chip"><strong>2160p</strong><span>4K + Opus</span></div>
-            <div class="stat-chip"><strong>45 / 45</strong><span>Unit Tests</span></div>
-            <div class="stat-chip"><strong>7 / 7</strong><span>Live Streams</span></div>
-          </div>
+          <ul class="hero-facts" aria-label="AyTube features">
+            <li>Python 3.10+</li><li>Zero Python dependencies</li><li>4K video and Opus audio</li>
+          </ul>
         </div>
 
-        <div class="terminal glass-terminal" aria-label="Interactive AyTube terminal preview">
-          <div class="terminal-header">
-            <div class="terminal-lights" aria-hidden="true"><i></i><i></i><i></i></div>
-            <div class="terminal-tabs" role="tablist" aria-label="Hero command examples">
-              <button class="term-tab is-active" type="button" data-term="get" role="tab" aria-selected="true">get</button>
-              <button class="term-tab" type="button" data-term="list" role="tab" aria-selected="false">list</button>
-              <button class="term-tab" type="button" data-term="download" role="tab" aria-selected="false">download</button>
-              <button class="term-tab" type="button" data-term="related" role="tab" aria-selected="false">related</button>
-              <button class="term-tab" type="button" data-term="python" role="tab" aria-selected="false">python</button>
+        <div class="hero-console">
+          <div class="console-orbit" aria-hidden="true"></div>
+          <div class="terminal glass-terminal" aria-label="Example AyTube commands">
+            <div class="terminal-header">
+              <div class="terminal-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+              <span class="terminal-caption">aytube / example session</span>
+              <button class="term-copy" type="button" id="hero-term-copy" hidden>Copy</button>
             </div>
-            <button class="term-copy" type="button" id="hero-term-copy">Copy</button>
+            <div class="terminal-tabs" role="group" aria-label="Command examples">
+              <button class="term-tab is-active" type="button" data-term="get" aria-pressed="true">get</button>
+              <button class="term-tab" type="button" data-term="list" aria-pressed="false">list</button>
+              <button class="term-tab" type="button" data-term="download" aria-pressed="false">download</button>
+              <button class="term-tab" type="button" data-term="python" aria-pressed="false">python</button>
+            </div>
+            <div class="terminal-body"><pre><code id="hero-term-body">$ aytube get dQw4w9WgXcQ -f 251 --json
+{
+  "itag": 251,
+  "quality": "high",
+  "container": "webm",
+  "audio_codec": "opus"
+}</code></pre></div>
+            <p class="terminal-note">Example output <span class="terminal-activity" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></p>
           </div>
-          <div class="terminal-body" id="hero-term-body"></div>
-          <p class="terminal-note">
-            <span class="pulse-dot emerald" aria-hidden="true"></span>
-            Keep-alive IPv4 pool · Warm Node cipher worker · Range-resumable CDN transfers
-          </p>
         </div>
       </section>
 
-      <section id="installation" class="doc-section reveal" aria-labelledby="installation-title" data-search="pip python pypi ffmpeg node install requirements version">
+      <section id="playground" class="doc-section" aria-labelledby="playground-title" data-search="console playground command builder CLI Python interactive run verify live results">
+        <div class="section-head section-split">
+          <div><p class="eyebrow">Interactive CLI and Python</p><h2 id="playground-title">Command playground</h2></div>
+          <span class="run-mode" id="runner-status" role="status">Examples available</span>
+        </div>
+        <p>Build commands, switch to the equivalent Python code, and check the result. Start the local runner to execute the AyTube CLI from your checkout.</p>
+        <div id="workbench" class="workbench glass-rgb">
+          <form id="builder-form" class="playground-editor">
+            <div class="workbench-head">
+              <div><h3>Build a command</h3><p>Adjust inputs or pick a preset.</p></div>
+              <button id="reset-builder" class="console-button" type="button">Reset</button>
+            </div>
+            <div class="preset-chips" role="group" aria-label="Command presets">
+              <button type="button" data-preset="get">Stream URL</button>
+              <button type="button" data-preset="list">Formats</button>
+              <button type="button" data-preset="search">Search</button>
+              <button type="button" data-preset="download">Download</button>
+              <button type="button" data-preset="version">Version</button>
+            </div>
+
+            <div class="playground-fields">
+              <label class="field">
+                <span>Command</span>
+                <select id="b-cmd">
+                  <optgroup label="Media"><option value="get">get · Stream URL</option><option value="list">list · Formats</option><option value="download">download · Save media</option><option value="resume">resume · Continue media</option><option value="batch">batch · Multiple videos</option></optgroup>
+                  <optgroup label="Inspect"><option value="info">info · Metadata</option><option value="search">search · Find videos</option><option value="subs">subs · Captions</option><option value="chapters">chapters · Chapter markers</option><option value="related">related · Suggested videos</option><option value="thumb">thumb · Thumbnail</option></optgroup>
+                  <optgroup label="Configure"><option value="setup">setup · Configure defaults</option><option value="show">show · Current settings</option><option value="version">--version · Installed version</option><option value="help">--help · CLI usage</option></optgroup>
+                </select>
+              </label>
+              <label class="field" id="target-field">
+                <span id="b-target-label">Video ID or URL</span>
+                <input id="b-target" type="text" value="dQw4w9WgXcQ" maxlength="1200" autocomplete="off" spellcheck="false" required>
+              </label>
+              <label class="field" data-commands="get download resume batch">
+                <span>Quality</span>
+                <select id="b-quality"><option value="">Default</option><option>best</option><option>2160p</option><option>1440p</option><option>1080p</option><option>720p</option><option>480p</option><option>360p</option><option>high</option><option>medium</option><option>low</option></select>
+              </label>
+              <label class="field" data-commands="get download resume batch"><span>Exact itag</span><input id="b-itag" type="number" min="1" max="9999" placeholder="e.g. 251"></label>
+              <label class="field" data-commands="search related" hidden><span>Maximum results</span><input id="b-max" type="number" min="1" max="50" value="5"></label>
+            </div>
+            <details class="builder-options">
+              <summary>Command options</summary>
+              <div class="playground-fields">
+                <label class="field" data-commands="download resume batch thumb" hidden><span>Output path</span><input id="b-output" type="text" placeholder="downloads/" spellcheck="false"></label>
+                <label class="field" data-commands="batch" hidden><span>Workers</span><input id="b-workers" type="number" min="1" max="3" value="2"></label>
+                <label class="field" data-commands="get list download resume batch info search subs chapters related thumb"><span>Cookie file for copied command</span><input id="b-cookies" type="text" placeholder="cookies.txt" spellcheck="false"></label>
+                <label class="field" data-commands="get list download resume batch info search subs chapters related thumb"><span>Proxy for copied command</span><input id="b-proxy" type="text" placeholder="http://127.0.0.1:8080" spellcheck="false"></label>
+              </div>
+              <div class="playground-toggles">
+                <label data-commands="get list download resume batch"><input type="checkbox" id="b-audio"> Audio only</label>
+                <label data-commands="get list batch info search subs chapters related"><input type="checkbox" id="b-json" checked> JSON output</label>
+                <label data-commands="get resume"><input type="checkbox" id="b-noverify"> Skip CDN check</label>
+                <label data-commands="download resume batch thumb" hidden><input type="checkbox" id="b-quiet"> Quiet progress</label>
+                <label data-commands="get list download resume batch info search subs chapters related thumb"><input type="checkbox" id="b-verbose"> Error tracebacks</label>
+              </div>
+            </details>
+
+            <div class="source-panel">
+              <div class="source-toolbar">
+                <div id="source-tabs" class="console-tabs" role="group" aria-label="Code language">
+                  <button type="button" class="is-active" data-source="shell" aria-pressed="true">Shell</button>
+                  <button type="button" data-source="python" aria-pressed="false">Python</button>
+                </div>
+                <button class="console-button" type="button" data-copy-target="builder-code">Copy code</button>
+              </div>
+              <pre tabindex="0"><code id="builder-code">aytube get dQw4w9WgXcQ --json</code></pre>
+            </div>
+            <div class="run-actions">
+              <button class="button primary" id="check-command" type="submit">Check command <span aria-hidden="true">↵</span></button>
+              <span class="keyboard-tip"><kbd>Ctrl</kbd> <kbd>Enter</kbd></span>
+            </div>
+            <p id="builder-note" class="builder-note" hidden></p>
+          </form>
+
+          <div class="result-console" id="command-result">
+            <div class="workbench-head output-head">
+              <div><h3>Output console</h3><p id="result-source">Preview uses example output.</p></div>
+              <button class="console-button" id="copy-result" type="button" data-copy-target="console-output" disabled>Copy output</button>
+            </div>
+            <div class="console-meta">
+              <span id="result-status" class="result-pill" role="status">Ready</span>
+              <span id="result-exit" hidden></span>
+              <span id="result-duration" hidden></span>
+            </div>
+            <output id="console-command" class="console-command" aria-label="Executed command">$ aytube get dQw4w9WgXcQ --json</output>
+            <pre class="console-screen" tabindex="0" aria-label="Command output"><code id="console-output">Check a command to see its output here.</code></pre>
+            <ul id="result-files" class="output-files" aria-label="Temporary output files" hidden></ul>
+            <div class="history-head">
+              <strong>Run history</strong>
+              <button class="console-button" id="clear-history" type="button" aria-label="Clear run history" disabled>Clear</button>
+            </div>
+            <ol id="run-history" class="run-history" aria-label="Recent checks"></ol>
+            <p id="history-empty" class="muted-line">Results stay in this tab.</p>
+          </div>
+        </div>
+        <details id="local-runner" class="runner-instructions glass-card">
+          <summary>Run AyTube live from your checkout</summary>
+          <p>Run this in the AyTube checkout, then open the local playground. It runs the CLI on your machine using guest access and temporary files for downloads and configuration.</p>
+          <div class="snippet"><pre><code>python examples/docs_playground.py</code></pre></div>
+          <a class="text-link" id="open-local-playground" href="http://127.0.0.1:8765/#playground">Open local playground <span aria-hidden="true">↗</span></a>
+        </details>
+      </section>
+
+      <section id="live-check" class="doc-section" aria-labelledby="live-check-title" data-search="live browser probes YouTube metadata thumbnail GitHub PyPI status">
         <div class="section-head">
-          <span class="section-tag">01 · SETUP</span>
+          <p class="eyebrow">Network diagnostics</p>
+          <h2 id="live-check-title">Browser checks</h2>
+        </div>
+        <p>Check YouTube thumbnails and embed metadata, the GitHub repository, and the latest PyPI package directly from your browser.</p>
+        <form class="probe-controls glass-card" id="browser-checks">
+          <label class="field" for="live-video-input"><span>YouTube video ID or URL</span><input id="live-video-input" type="text" value="dQw4w9WgXcQ" required autocomplete="off" spellcheck="false"></label>
+          <button class="button primary" type="submit">Run browser checks</button>
+        </form>
+        <p id="probe-message" class="muted-line" role="status"></p>
+        <div class="browser-grid" id="browser-results">
+          <article class="browser-check glass-card"><div><h3>Video metadata</h3><span id="status-oembed" class="status-pill">Ready</span></div><p id="probe-video">YouTube oEmbed</p></article>
+          <article class="browser-check glass-card"><div><h3>Thumbnail CDN</h3><span id="status-thumbs" class="status-pill">Ready</span></div><p id="probe-thumbs">i.ytimg.com</p><div id="probe-image" hidden></div></article>
+          <article class="browser-check glass-card"><div><h3>GitHub</h3><span id="status-github" class="status-pill">Ready</span></div><p id="probe-github">Sinchu-xD/AyTube</p></article>
+          <article class="browser-check glass-card"><div><h3>PyPI</h3><span id="status-pypi" class="status-pill">Ready</span></div><p id="probe-pypi">aytube</p></article>
+        </div>
+      </section>
+
+      <section id="installation" class="doc-section" aria-labelledby="installation-title" data-search="pip python pypi ffmpeg node install requirements version">
+        <div class="section-head">
           <h2 id="installation-title">Installation</h2>
         </div>
         <p>Install AyTube with Python 3.10 or newer. Put FFmpeg on your <code>PATH</code> to mux separate high-res video and audio streams. Node.js powers player JS signature and <code>n</code>-parameter transforms when required.</p>
@@ -160,17 +263,16 @@ python -m aytube --version</code></pre>
         </div>
       </section>
 
-      <section id="quick-start" class="doc-section reveal" aria-labelledby="quick-start-title" data-search="quick start download stream url metadata code card">
+      <section id="quick-start" class="doc-section" aria-labelledby="quick-start-title" data-search="quick start download stream url metadata code card">
         <div class="section-head">
-          <span class="section-tag">02 · QUICK START</span>
-          <h2 id="quick-start-title">Neon Code Cards</h2>
+          <h2 id="quick-start-title">Quick start</h2>
         </div>
-        <p>Every command accepts an 11-character video ID or standard YouTube URL (<code>watch?v=</code>, <code>youtu.be/</code>, <code>shorts/</code>, <code>embed/</code>). Switch between CLI and Python inside any card.</p>
+        <p>Video commands accept an 11-character ID or standard YouTube URL (<code>watch?v=</code>, <code>youtu.be/</code>, <code>shorts/</code>, <code>embed/</code>). Switch between CLI and Python inside any card.</p>
         <div class="quick-grid">
           <article class="quick-card glass-card neon-cyan">
             <div class="card-top">
               <span class="quick-icon" aria-hidden="true">↓</span>
-              <div class="card-switch" role="tablist">
+              <div class="card-switch" role="group" aria-label="Code language">
                 <button class="mini-tab is-active" type="button" data-card="dl" data-lang="cli">CLI</button>
                 <button class="mini-tab" type="button" data-card="dl" data-lang="py">Python</button>
               </div>
@@ -186,7 +288,7 @@ aytube download dQw4w9WgXcQ -a -q high -o downloads/</code></pre>
           <article class="quick-card glass-card neon-violet">
             <div class="card-top">
               <span class="quick-icon" aria-hidden="true">↗</span>
-              <div class="card-switch" role="tablist">
+              <div class="card-switch" role="group" aria-label="Code language">
                 <button class="mini-tab is-active" type="button" data-card="url" data-lang="cli">CLI</button>
                 <button class="mini-tab" type="button" data-card="url" data-lang="py">Python</button>
               </div>
@@ -202,7 +304,7 @@ aytube get dQw4w9WgXcQ -a -f 251 --json</code></pre>
           <article class="quick-card glass-card neon-pink">
             <div class="card-top">
               <span class="quick-icon" aria-hidden="true">{ }</span>
-              <div class="card-switch" role="tablist">
+              <div class="card-switch" role="group" aria-label="Code language">
                 <button class="mini-tab is-active" type="button" data-card="meta" data-lang="cli">CLI</button>
                 <button class="mini-tab" type="button" data-card="meta" data-lang="py">Python</button>
               </div>
@@ -217,201 +319,8 @@ aytube related dQw4w9WgXcQ -N 5 --json</code></pre>
         </div>
       </section>
 
-      <section id="playground" class="doc-section reveal" aria-labelledby="playground-title" data-search="command builder playground interactive generator flags quality itag">
+      <section id="cli" class="doc-section" aria-labelledby="cli-title" data-search="cli commands get list download resume batch info subs search thumb chapters related setup show">
         <div class="section-head">
-          <span class="section-tag">03 · INTERACTIVE</span>
-          <h2 id="playground-title">CLI &amp; Python Command Builder</h2>
-        </div>
-        <p>Compose a command interactively. Paste any YouTube URL or ID, pick your subcommand and flags, and copy either the CLI command or Python API call.</p>
-
-        <div class="builder glass-rgb">
-          <div class="builder-controls">
-            <label class="field">
-              <span>Command</span>
-              <select id="b-cmd">
-                <option value="get">get — Direct stream URL</option>
-                <option value="list">list — List formats &amp; itags</option>
-                <option value="download">download — Save &amp; mux media</option>
-                <option value="info">info — Video metadata</option>
-                <option value="related">related — Related videos</option>
-                <option value="search">search — Search YouTube</option>
-                <option value="subs">subs — Caption tracks</option>
-                <option value="chapters">chapters — Chapter markers</option>
-                <option value="thumb">thumb — Video thumbnail</option>
-                <option value="resume">resume — Continue partial file</option>
-                <option value="batch">batch — Batch download file</option>
-              </select>
-            </label>
-
-            <label class="field field-wide">
-              <span id="b-target-label">Video ID / URL</span>
-              <input id="b-target" type="text" value="dQw4w9WgXcQ" placeholder="dQw4w9WgXcQ or https://www.youtube.com/watch?v=...">
-            </label>
-
-            <label class="field">
-              <span>Quality</span>
-              <select id="b-quality">
-                <option value="">Default (config / best)</option>
-                <option value="best">best</option>
-                <option value="2160p">2160p (4K)</option>
-                <option value="1440p">1440p</option>
-                <option value="1080p" selected>1080p</option>
-                <option value="720p">720p</option>
-                <option value="480p">480p</option>
-                <option value="360p">360p</option>
-                <option value="high">high (audio)</option>
-                <option value="medium">medium (audio)</option>
-                <option value="low">low (audio)</option>
-              </select>
-            </label>
-
-            <label class="field">
-              <span>Exact Itag (<code>-f</code>)</span>
-              <input id="b-itag" type="text" inputmode="numeric" placeholder="e.g. 137 or 251">
-            </label>
-
-            <label class="field">
-              <span>Output (<code>-o</code>)</span>
-              <input id="b-output" type="text" placeholder="e.g. downloads/ or video.mp4">
-            </label>
-
-            <label class="field">
-              <span>Max Results (<code>-N</code>)</span>
-              <input id="b-max" type="number" min="1" max="50" value="5">
-            </label>
-          </div>
-
-          <div class="builder-toggles">
-            <label class="toggle-chip"><input type="checkbox" id="b-audio"><span><code>-a</code> Audio only</span></label>
-            <label class="toggle-chip"><input type="checkbox" id="b-json"><span><code>--json</code> JSON output</span></label>
-            <label class="toggle-chip"><input type="checkbox" id="b-noverify"><span><code>--no-verify</code> Skip CDN check</span></label>
-            <label class="toggle-chip"><input type="checkbox" id="b-quiet"><span><code>--quiet</code> Quiet progress</span></label>
-            <label class="toggle-chip"><input type="checkbox" id="b-cookies"><span><code>-c cookies.txt</code> Cookies</span></label>
-          </div>
-
-          <p class="builder-hint" id="b-url-note" hidden></p>
-
-          <div class="builder-outputs">
-            <div class="code-card glass-card">
-              <div class="code-card-head">
-                <span class="lang-badge cyan">GENERATED CLI</span>
-                <button class="inline-copy" type="button" data-copy-target="b-cli-out">Copy CLI</button>
-              </div>
-              <pre><code id="b-cli-out"></code></pre>
-            </div>
-            <div class="code-card glass-card">
-              <div class="code-card-head">
-                <span class="lang-badge emerald">EQUIVALENT PYTHON</span>
-                <button class="inline-copy" type="button" data-copy-target="b-py-out">Copy Python</button>
-              </div>
-              <pre><code id="b-py-out"></code></pre>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section id="live-check" class="doc-section reveal" aria-labelledby="live-check-title" data-search="live check results probe oembed github pypi thumbnail json test suite">
-        <div class="section-head">
-          <span class="section-tag">04 · LIVE LAB</span>
-          <h2 id="live-check-title">Live Check &amp; Verified Results</h2>
-        </div>
-        <p>Run real-time browser checks against YouTube oEmbed, YouTube Thumbnail CDN, PyPI, and GitHub API — or inspect verified <code>v2.2.4</code> CLI, stream, and unit test outputs below.</p>
-
-        <div class="live-toolbar glass-card">
-          <div class="live-input-wrap">
-            <label class="sr-only" for="live-video-input">YouTube URL or Video ID</label>
-            <input id="live-video-input" type="text" value="dQw4w9WgXcQ" placeholder="Enter video ID or watch URL (e.g. aircAruvnKk)">
-            <div class="preset-pills" aria-label="Sample video presets">
-              <button class="preset-btn is-active" type="button" data-preset="dQw4w9WgXcQ">Rick Astley (4K)</button>
-              <button class="preset-btn" type="button" data-preset="aircAruvnKk">3Blue1Brown (Chapters)</button>
-              <button class="preset-btn" type="button" data-preset="jNQXAC9IVRw">First YouTube Video</button>
-            </div>
-          </div>
-          <button class="button primary rgb-glow" type="button" id="run-live-checks">
-            Run Live Checks <span aria-hidden="true">⚡</span>
-          </button>
-        </div>
-
-        <div class="live-grid">
-          <article class="live-card glass-card" id="card-oembed">
-            <div class="live-card-head">
-              <h3>YouTube Metadata Probe</h3>
-              <span class="status-pill" id="status-oembed">READY</span>
-            </div>
-            <div class="video-preview" id="live-video-preview">
-              <div class="thumb-stage">
-                <img id="live-thumb-img" alt="Video thumbnail preview" loading="lazy">
-              </div>
-              <div class="video-meta-text">
-                <strong id="live-video-title">Click "Run Live Checks" to probe live metadata</strong>
-                <span id="live-video-author" class="muted-line">Source: youtube.com/oembed</span>
-                <span id="live-video-id-badge" class="muted-line">Video ID: <code>dQw4w9WgXcQ</code></span>
-              </div>
-            </div>
-          </article>
-
-          <article class="live-card glass-card" id="card-thumbs">
-            <div class="live-card-head">
-              <h3>Thumbnail Matrix Probe</h3>
-              <span class="status-pill" id="status-thumbs">READY</span>
-            </div>
-            <ul class="probe-list" id="live-thumb-list">
-              <li><span>maxresdefault.jpg (1280×720)</span><code>pending</code></li>
-              <li><span>hq720.jpg (1280×720)</span><code>pending</code></li>
-              <li><span>hqdefault.jpg (480×360)</span><code>pending</code></li>
-              <li><span>maxresdefault.webp (1280×720)</span><code>pending</code></li>
-            </ul>
-          </article>
-
-          <article class="live-card glass-card" id="card-github">
-            <div class="live-card-head">
-              <h3>GitHub Repo &amp; Pages</h3>
-              <span class="status-pill" id="status-github">READY</span>
-            </div>
-            <ul class="probe-list" id="live-github-list">
-              <li><span>Repository</span><code>Sinchu-xD/AyTube</code></li>
-              <li><span>Default branch</span><code>main</code></li>
-              <li><span>Latest commit</span><code>pending</code></li>
-              <li><span>Stars / License</span><code>pending</code></li>
-            </ul>
-          </article>
-
-          <article class="live-card glass-card" id="card-pypi">
-            <div class="live-card-head">
-              <h3>PyPI Package Status</h3>
-              <span class="status-pill" id="status-pypi">READY</span>
-            </div>
-            <ul class="probe-list" id="live-pypi-list">
-              <li><span>Package</span><code>aytube</code></li>
-              <li><span>Latest PyPI</span><code>pending</code></li>
-              <li><span>GitHub Source</span><code>2.2.4</code></li>
-              <li><span>Runtime Deps</span><code>0 (stdlib)</code></li>
-            </ul>
-          </article>
-        </div>
-
-        <div class="results-explorer glass-rgb">
-          <div class="explorer-head">
-            <div>
-              <span class="lang-badge emerald">VERIFIED OUTPUTS · v2.2.4</span>
-              <h3>Live Suite &amp; JSON Response Inspector</h3>
-            </div>
-            <div class="explorer-tabs" role="tablist" aria-label="Verified result views">
-              <button class="exp-tab is-active" type="button" data-result="suite" role="tab" aria-selected="true">Test Suite (45 + 7)</button>
-              <button class="exp-tab" type="button" data-result="list" role="tab" aria-selected="false">list --json</button>
-              <button class="exp-tab" type="button" data-result="get" role="tab" aria-selected="false">get --json</button>
-              <button class="exp-tab" type="button" data-result="related" role="tab" aria-selected="false">related --json</button>
-              <button class="exp-tab" type="button" data-result="chapters" role="tab" aria-selected="false">chapters --json</button>
-              <button class="exp-tab" type="button" data-result="batch" role="tab" aria-selected="false">batch --json</button>
-            </div>
-          </div>
-          <div class="explorer-body" id="explorer-body"></div>
-        </div>
-      </section>
-
-      <section id="cli" class="doc-section reveal" aria-labelledby="cli-title" data-search="cli commands get list download resume batch info subs search thumb chapters related setup show">
-        <div class="section-head">
-          <span class="section-tag">05 · CLI REFERENCE</span>
           <h2 id="cli-title">CLI Commands</h2>
         </div>
         <div class="cli-toolbar">
@@ -426,68 +335,70 @@ aytube related dQw4w9WgXcQ -N 5 --json</code></pre>
 
         <div class="command-list">
           <article id="command-get" class="command glass-card" data-category="media" data-search="direct URL verify stream extraction">
-            <h3><code>get</code> Get a direct stream URL</h3>
+            <div class="command-head"><h3><code>get</code> Get a direct stream URL</h3><button type="button" class="console-button command-check" data-check-command="get" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube get dQw4w9WgXcQ -q 1080p
 aytube get dQw4w9WgXcQ -f 251 --json</code></pre></div>
           </article>
           <article id="command-list" class="command glass-card" data-category="media" data-search="formats itags codecs available audio">
-            <h3><code>list</code> List formats, itags and codecs</h3>
+            <div class="command-head"><h3><code>list</code> List formats, itags and codecs</h3><button type="button" class="console-button command-check" data-check-command="list" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube list dQw4w9WgXcQ
 aytube list dQw4w9WgXcQ -a --json</code></pre></div>
           </article>
           <article id="command-download" class="command glass-card" data-category="media" data-search="save media video audio mp4 webm m4a ffmpeg">
-            <h3><code>download</code> Save video or audio</h3>
+            <div class="command-head"><h3><code>download</code> Save video or audio</h3><button type="button" class="console-button command-check" data-check-command="download" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube download dQw4w9WgXcQ -q 1080p -o video.mp4
 aytube download dQw4w9WgXcQ -a -q high -o downloads/
 aytube dQw4w9WgXcQ -q 360p</code></pre></div>
             <p>A directory path ending in a separator is created if needed. Leaving the audio filename to AyTube preserves the container extension (e.g. <code>.m4a</code> or <code>.webm</code>).</p>
           </article>
           <article id="command-resume" class="command glass-card" data-category="media" data-search="partial interrupted range continue">
-            <h3><code>resume</code> Continue a partial stream file</h3>
+            <div class="command-head"><h3><code>resume</code> Continue a partial stream file</h3><button type="button" class="console-button command-check" data-check-command="resume" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube resume dQw4w9WgXcQ -f 18 -o video.mp4</code></pre></div>
             <p>Use the same itag and output path as the partial file. This command writes one stream. To retry a download that uses FFmpeg to mux tracks, rerun <code>download</code>.</p>
           </article>
           <article id="command-batch" class="command glass-card" data-category="media" data-search="bulk multiple downloads concurrent workers text file">
-            <h3><code>batch</code> Download a list of videos</h3>
+            <div class="command-head"><h3><code>batch</code> Download a list of videos</h3><button type="button" class="console-button command-check" data-check-command="batch" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>printf '%s\n' dQw4w9WgXcQ jNQXAC9IVRw &gt; urls.txt
 aytube batch urls.txt -q 720p -n 3 -o downloads/ --json</code></pre></div>
             <p>One URL or ID per line. Blank lines and <code>#</code> comments are skipped. Exits nonzero if a download fails or the file is empty.</p>
           </article>
           <article id="command-info" class="command glass-card" data-category="inspect" data-search="title metadata channel duration views">
-            <h3><code>info</code> Show video metadata</h3>
+            <div class="command-head"><h3><code>info</code> Show video metadata</h3><button type="button" class="console-button command-check" data-check-command="info" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube info dQw4w9WgXcQ --json</code></pre></div>
           </article>
           <article id="command-subs" class="command glass-card" data-category="inspect" data-search="captions tracks subtitles language">
-            <h3><code>subs</code> List caption tracks</h3>
+            <div class="command-head"><h3><code>subs</code> List caption tracks</h3><button type="button" class="console-button command-check" data-check-command="subs" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube subs dQw4w9WgXcQ --json</code></pre></div>
           </article>
           <article id="command-search" class="command glass-card" data-category="inspect" data-search="find videos keywords query">
-            <h3><code>search</code> Find video results</h3>
+            <div class="command-head"><h3><code>search</code> Find video results</h3><button type="button" class="console-button command-check" data-check-command="search" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube search "lofi hip hop" -N 5 --json</code></pre></div>
           </article>
           <article id="command-thumb" class="command glass-card" data-category="inspect" data-search="download thumbnail image jpeg">
-            <h3><code>thumb</code> Save a video thumbnail</h3>
+            <div class="command-head"><h3><code>thumb</code> Save a video thumbnail</h3><button type="button" class="console-button command-check" data-check-command="thumb" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube thumb dQw4w9WgXcQ -o thumbnail.jpg</code></pre></div>
           </article>
           <article id="command-chapters" class="command glass-card" data-category="inspect" data-search="markers timestamps">
-            <h3><code>chapters</code> List chapter markers</h3>
+            <div class="command-head"><h3><code>chapters</code> List chapter markers</h3><button type="button" class="console-button command-check" data-check-command="chapters" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube chapters aircAruvnKk --json</code></pre></div>
           </article>
           <article id="command-related" class="command glass-card" data-category="inspect" data-search="recommendations suggested videos">
-            <h3><code>related</code> List related videos</h3>
+            <div class="command-head"><h3><code>related</code> List related videos</h3><button type="button" class="console-button command-check" data-check-command="related" hidden>Check <span aria-hidden="true">↗</span></button></div>
             <div class="snippet"><pre><code>aytube related "https://www.youtube.com/watch?v=dQw4w9WgXcQ" -N 5 --json</code></pre></div>
           </article>
           <article id="command-setup" class="command glass-card" data-category="config" data-search="settings setup wizard show config help version">
-            <h3><code>setup</code> and <code>show</code> Manage configuration</h3>
-            <div class="snippet"><pre><code>aytube setup
-aytube show</code></pre></div>
+            <div class="command-head"><h3><code>setup</code> Configure defaults</h3><button type="button" class="console-button command-check" data-check-command="setup" hidden>Check <span aria-hidden="true">↗</span></button></div>
+            <div class="snippet"><pre><code>aytube setup</code></pre></div>
+          </article>
+          <article id="command-show" class="command glass-card" data-category="config" data-search="show settings config">
+            <div class="command-head"><h3><code>show</code> Print current settings</h3><button type="button" class="console-button command-check" data-check-command="show" hidden>Check <span aria-hidden="true">↗</span></button></div>
+            <div class="snippet"><pre><code>aytube show</code></pre></div>
           </article>
         </div>
       </section>
 
-      <section id="options" class="doc-section reveal" aria-labelledby="options-title" data-search="cli options flags quality audio format output cookies proxy json concurrent max-results no-verify quiet verbose">
+      <section id="options" class="doc-section" aria-labelledby="options-title" data-search="cli options flags quality audio format output cookies proxy json concurrent max-results no-verify quiet verbose">
         <div class="section-head">
-          <span class="section-tag">06 · FLAGS &amp; ITAGS</span>
           <h2 id="options-title">CLI Options</h2>
         </div>
         <div class="table-wrap glass-card">
@@ -528,15 +439,14 @@ aytube show</code></pre></div>
         </div>
       </section>
 
-      <section id="python-api" class="doc-section reveal" aria-labelledby="python-api-title" data-search="playlist channel caption StreamResult python api functions">
+      <section id="python-api" class="doc-section" aria-labelledby="python-api-title" data-search="playlist channel caption StreamResult python api functions">
         <div class="section-head">
-          <span class="section-tag">07 · PYTHON SDK</span>
           <h2 id="python-api-title">Python API</h2>
         </div>
         <p><code>get_stream_url</code> returns a <code>StreamResult</code> dataclass with <code>url</code>, <code>itag</code>, <code>quality</code>, <code>container</code>, <code>video_codec</code>, <code>audio_codec</code>, <code>size</code>, <code>title</code>, and <code>video_id</code>.</p>
 
         <div class="api-tabs glass-card">
-          <div class="api-tab-bar" role="tablist" aria-label="Python API examples">
+          <div class="api-tab-bar" role="group" aria-label="Python API examples">
             <button class="api-tab is-active" type="button" data-api="core">Stream &amp; Download</button>
             <button class="api-tab" type="button" data-api="discover">Playlists, Chapters &amp; Channels</button>
             <button class="api-tab" type="button" data-api="batch">Batch &amp; Resume</button>
@@ -573,9 +483,8 @@ results = search("lofi hip hop", max_results=5)</code></pre>
         </a>
       </section>
 
-      <section id="configuration" class="doc-section reveal" aria-labelledby="config-title" data-search="settings config proxy cookie browser extension environment timeout">
+      <section id="configuration" class="doc-section" aria-labelledby="config-title" data-search="settings config proxy cookie browser extension environment timeout">
         <div class="section-head">
-          <span class="section-tag">08 · CONFIG &amp; COOKIES</span>
           <h2 id="config-title">Configuration &amp; Cookies</h2>
         </div>
         <p>Run <code>aytube setup</code> to save defaults in <code>~/.config/aytube/config.json</code>. Supported keys: <code>cookies_file</code>, <code>proxy</code>, <code>default_quality</code>, <code>default_audio_only</code>, <code>default_output_dir</code>, <code>default_timeout</code>, and <code>verify_streams</code>.</p>
@@ -596,9 +505,8 @@ aytube get dQw4w9WgXcQ -p "http://127.0.0.1:8080"</code></pre>
         </a>
       </section>
 
-      <section id="troubleshooting" class="doc-section reveal" aria-labelledby="trouble-title" data-search="errors authentication unavailable ffmpeg node expired bot">
+      <section id="troubleshooting" class="doc-section" aria-labelledby="trouble-title" data-search="errors authentication unavailable ffmpeg node expired bot">
         <div class="section-head">
-          <span class="section-tag">09 · TROUBLESHOOTING</span>
           <h2 id="trouble-title">Troubleshooting</h2>
         </div>
         <dl class="faq">
@@ -610,16 +518,15 @@ aytube get dQw4w9WgXcQ -p "http://127.0.0.1:8080"</code></pre>
         </dl>
       </section>
 
-      <section id="testing" class="doc-section reveal" aria-labelledby="testing-title" data-search="testing unittest stream cli smoke suite">
+      <section id="testing" class="doc-section" aria-labelledby="testing-title" data-search="testing unittest stream cli smoke suite">
         <div class="section-head">
-          <span class="section-tag">10 · VERIFICATION</span>
           <h2 id="testing-title">Testing</h2>
         </div>
         <p>The offline unittest suite verifies cipher ops, redirects, Range resumes, muxing, metadata, and CLI behaviors using fixtures. Live stream and CLI suites test real YouTube extraction and downloads.</p>
         <div class="code-card glass-card">
           <div class="code-card-head">
             <span class="lang-badge cyan">TEST COMMANDS</span>
-            <span class="code-title">45/45 offline + 7/7 live stream + CLI smoke passed on v2.2.4</span>
+            <span class="code-title">Offline suite and live checks</span>
           </div>
           <div class="snippet">
             <pre><code>python -m unittest discover -s tests -v
@@ -630,12 +537,15 @@ PYTHONPATH=. bash tests/test_cli.sh</code></pre>
         <p>The shell suite supports <code>--cookies FILE</code> and <code>--proxy URL</code>, plus <code>VIDEO_URL</code>, <code>VIDEO_ITAG</code>, and <code>AUDIO_ITAG</code> env overrides.</p>
       </section>
 
-      <section id="changelog" class="doc-section reveal" aria-labelledby="changelog-title" data-search="changelog releases 2.2.4 2.2.3 2.2.2">
+      <section id="changelog" class="doc-section" aria-labelledby="changelog-title" data-search="changelog releases 2.2.4 2.2.3 2.2.2">
         <div class="section-head">
-          <span class="section-tag">11 · RELEASES</span>
           <h2 id="changelog-title">Changelog</h2>
         </div>
         <div class="release-list">
+          <div class="glass-card">
+            <a href="https://github.com/Sinchu-xD/AyTube/blob/main/CHANGELOG.md#unreleased" target="_blank" rel="noopener"><code>Unreleased</code></a>
+            <p>Developer console, per-command checks, Shell and Python examples, browser diagnostics, and a local CLI runner.</p>
+          </div>
           <div class="glass-card">
             <a href="https://github.com/Sinchu-xD/AyTube/blob/main/CHANGELOG.md#224---2026-12-13" target="_blank" rel="noopener"><code>2.2.4</code></a>
             <p>Web and TV player signature handling, CDN verification, safer redirects, validated Range resumes, exact CLI itags, audio muxing, <code>--version</code>, and this documentation site.</p>

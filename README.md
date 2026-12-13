@@ -139,13 +139,15 @@ aytube get dQw4w9WgXcQ -p "http://127.0.0.1:8080"
 
 ## Documentation site
 
-The [AyTube docs site](https://sinchu-xd.github.io/AyTube/) includes every CLI command and option, Python examples, configuration, and troubleshooting. The static site lives in [`docs/`](https://github.com/Sinchu-xD/AyTube/tree/main/docs) and has no build step.
+The docs include every CLI command and option, copyable Shell and Python examples, browser diagnostics, and a command playground. GitHub Pages runs the interactive examples and browser checks. The local playground executes the real CLI and shows stdout, stderr, exit status, timing, and temporary file sizes. [AyTube documentation](https://sinchu-xd.github.io/AyTube/)
 
 ```bash
-python -m http.server 8000 --directory docs
+python examples/docs_playground.py
 ```
 
-Open `http://localhost:8000/` to preview. On GitHub, the Pages publishing source is **Deploy from a branch**, **main**, **/docs**. [GitHub Pages publishing settings](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+From the checkout, run the command above and open `http://127.0.0.1:8765/#playground`. Network-dependent commands need YouTube access. The local checks use guest access and temporary files. Copy the generated command to use your own cookies, proxy, or output path.
+
+The static site lives in [`docs/`](https://github.com/Sinchu-xD/AyTube/tree/main/docs) and has no build step. On GitHub, the Pages publishing source is **Deploy from a branch**, **main**, **/docs**. [GitHub Pages publishing settings](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 
 ## Testing
 
