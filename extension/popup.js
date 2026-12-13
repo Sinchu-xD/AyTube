@@ -27,15 +27,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     ];
 
     for (const c of cookies) {
-      const domain = c.domain.startsWith(".") ? c.domain : "." + c.domain;
-      const includeSubdomains = domain.startsWith(".") ? "TRUE" : "FALSE";
+      const host = c.domain.replace(/^\./, "");
+      const includeSubdomains = c.hostOnly === undefined ? c.domain.startsWith(".") : !c.hostOnly;
+      const domain = includeSubdomains ? "." + host : host;
       const path = c.path || "/";
       const secure = c.secure ? "TRUE" : "FALSE";
       const expiry = Math.round(c.expirationDate || (Date.now() / 1000 + 86400 * 365));
       const name = c.name;
       const value = c.value || "";
 
-      lines.push(`${domain}\t${includeSubdomains}\t${path}\t${secure}\t${expiry}\t${name}\t${value}`);
+      lines.push(`${domain}\t${includeSubdomains ? "TRUE" : "FALSE"}\t${path}\t${secure}\t${expiry}\t${name}\t${value}`);
     }
 
     return lines.join("\n") + "\n";
@@ -73,27 +74,28 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // 1. Download cookies.txt
-  btnDownload.addEventListener("click", () => {
+  btnDownload.addEventListener("click", async () => {
     if (!netscapeText) return;
     const blob = new Blob([netscapeText], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
 
-    if (chrome.downloads && chrome.downloads.download) {
-      chrome.downloads.download({
-        url: url,
-        filename: "cookies.txt",
-        saveAs: true,
-      });
-    } else {
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "cookies.txt";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+    try {
+      if (chrome.downloads && chrome.downloads.download) {
+        await chrome.downloads.download({url, filename: "cookies.txt", saveAs: true});
+      } else {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "cookies.txt";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+      showToast("✓ Download started");
+    } catch (err) {
+      showToast("❌ Download failed");
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
     }
-    showToast("✓ cookies.txt exported!");
   });
 
   // 2. Copy to clipboard

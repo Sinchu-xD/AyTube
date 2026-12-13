@@ -9,6 +9,7 @@ import json
 import re
 import time
 from typing import Any
+from urllib.error import HTTPError
 
 from .innertube import (
     _INNERTUBE_URL,
@@ -21,6 +22,8 @@ from .innertube import (
     get_tv_player_context,
 )
 from .utils import (
+    _http_origin,
+    _output_path,
     extract_video_id,
     fetch_page,
     format_duration,
@@ -226,24 +229,25 @@ def download_thumbnail(
     vid = extract_video_id(video_id) or video_id
     thumbs = get_thumbnails(vid, cookies_file, proxy, timeout)
 
-    if prefer_webp:
-        preferred = [t["url"] for t in thumbs if "_webp" in t["type"] and ("maxres" in t["type"] or "hq720" in t["type"])]
-    else:
-        preferred = [t["url"] for t in thumbs if "_webp" not in t["type"] and ("maxres" in t["type"] or "hq720" in t["type"])]
+    ext = "webp" if prefer_webp else "jpg"
+    candidates = [item for item in thumbs if item["url"].endswith(f".{ext}")]
+    candidates.sort(key=lambda item: (item["width"], item["height"]), reverse=True)
+    for index, item in enumerate(candidates):
+        try:
+            _, _, raw = http_request(
+                item["url"],
+                headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.youtube.com/"},
+                cookies_file=cookies_file,
+                proxy=proxy,
+                timeout=timeout,
+            )
+            break
+        except HTTPError as exc:
+            if exc.code not in (404, 410) or index == len(candidates) - 1:
+                raise
+            exc.close()
 
-    chosen_url = preferred[0] if preferred else thumbs[-1]["url"]
-
-    if not output:
-        ext = "webp" if prefer_webp else "jpg"
-        output = f"{vid}_thumb.{ext}"
-
-    _, _, raw = http_request(
-        chosen_url,
-        headers={"User-Agent": "Mozilla/5.0", "Referer": "https://www.youtube.com/"},
-        cookies_file=cookies_file,
-        proxy=proxy,
-        timeout=timeout,
-    )
+    output = _output_path(output, f"{vid}_thumb.{ext}")
     with open(output, "wb") as f:
         f.write(raw)
 
@@ -389,6 +393,33 @@ def get_related_videos(
     return fetch_related(vid, cookies_file=cookies_file, proxy=proxy, timeout=timeout, max_results=max_results)
 
 
+def _channel_subscriber_count(page_html: str) -> str:
+    marker = re.search(r"\bytInitialData\s*=\s*", page_html)
+    if not marker:
+        return ""
+    try:
+        data, _ = json.JSONDecoder().raw_decode(page_html, marker.end())
+    except json.JSONDecodeError:
+        return ""
+
+    header = data.get("header", {})
+    legacy = header.get("c4TabbedHeaderRenderer", {}).get("subscriberCountText", {})
+    if legacy.get("simpleText"):
+        return legacy["simpleText"]
+    if legacy.get("runs"):
+        return "".join(run.get("text", "") for run in legacy["runs"])
+
+    content = header.get("pageHeaderRenderer", {}).get("content", {}).get("pageHeaderViewModel", {})
+    metadata = content.get("metadata", {}).get("contentMetadataViewModel", {})
+    for row in metadata.get("metadataRows", []):
+        for part in row.get("metadataParts", []):
+            label = part.get("accessibilityLabel") or part.get("text", {}).get("content", "")
+            match = re.search(r"\b\d[\d.,]*(?:\s*(?:[KMB]|thousand|million|billion))?\s+subscribers?\b", label, re.I)
+            if match:
+                return match[0]
+    return ""
+
+
 def get_channel_info(
     channel_id: str,
     cookies_file: str | None = None,
@@ -416,9 +447,10 @@ def get_channel_info(
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Referer": "https://www.youtube.com/",
     }
-    cookie_hdr, _, _ = load_cookie_data(cookies_file)
-    if cookie_hdr:
-        headers["Cookie"] = cookie_hdr
+    if _http_origin(url) == ("https", "www.youtube.com", 443):
+        cookie_hdr, _, _ = load_cookie_data(cookies_file)
+        if cookie_hdr:
+            headers["Cookie"] = cookie_hdr
 
     _, _, raw = http_request(url, headers=headers, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
     page_html = raw.decode("utf-8", errors="replace")
@@ -437,16 +469,9 @@ def get_channel_info(
     if og_desc:
         info["description"] = html_module.unescape(og_desc.group(1))
 
-    sub_m = re.search(
-        r'"subscriberCountText":\{"accessibility":\{"accessibilityData":\{"label":"([^"]+)"\}\},"simpleText":"([^"]+)"\}',
-        page_html,
-    )
-    if sub_m:
-        info["subscriber_count"] = sub_m.group(2)
-    else:
-        sub_fallback = re.search(r"([\d\.]+[KMB]?\s+subscribers)", page_html)
-        if sub_fallback:
-            info["subscriber_count"] = sub_fallback.group(1)
+    subscriber_count = _channel_subscriber_count(page_html)
+    if subscriber_count:
+        info["subscriber_count"] = subscriber_count
 
     _CHANNEL_CACHE[cache_key] = (info, now)
     return info
@@ -465,9 +490,8 @@ def get_channel_avatar(
     if not thumb_url:
         raise ValueError(f"Could not locate avatar for channel: {channel_id}")
 
-    if not output:
-        clean_name = channel_id.replace("/", "_").replace("@", "")
-        output = f"{clean_name}_avatar.jpg"
+    clean_name = channel_id.replace("/", "_").replace("@", "").replace(":", "")
+    output = _output_path(output, f"{clean_name}_avatar.jpg")
 
     _, _, raw = http_request(
         thumb_url,

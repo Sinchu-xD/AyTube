@@ -2,6 +2,27 @@
 
 All notable changes to `aytube` are documented here.
 
+## [2.2.4] - 2026-12-13
+
+### Added
+- `aytube --version` displays the installed version.
+- GitHub Pages documentation in `docs/` with searchable CLI and Python references, copyable examples, troubleshooting, and a changelog.
+
+### Fixed
+- Decode signatures and `n` values from the current Web and TV player scripts, and avoid constructing URLs with unresolved signatures.
+- Try the next Innertube player profile when a format has no usable URL or fails CDN verification, and refresh cached formats when verification fails.
+- Honor exact audio itags, treat CLI `--format` as an exact itag even when the number looks like a resolution, and identify muxed streams accurately.
+- Convert incompatible audio tracks when muxing WebM or MP4 and replace the destination only after FFmpeg succeeds.
+- Scope download cookies to the request destination, strip credentials during cross-origin redirects, and preserve host-only cookie scope in the browser extension.
+- Validate resumed download ranges, report incomplete responses, accept output directories, use container-matching audio extensions, and serialize/disambiguate concurrent batch collisions.
+- Apply saved CLI settings, emit valid JSON for empty results, and return nonzero error statuses for unknown commands and failed batches.
+- Read subscriber counts from the requested channel's header, fall back to lower-resolution thumbnails when needed, and report download failures in the browser extension.
+- Keep cookie exporter icons in source distributions and package only the shipped extension files.
+
+### Testing
+- Expanded offline unit, feature, and regression suites (`tests/test_unit.py`, `tests/test_features.py`, `tests/test_regressions.py`).
+- Live CLI smoke test (`tests/test_cli.sh`) checks structured JSON output, actual downloads, resume integrity, and batch output.
+
 ## [2.2.3] - 2026-12-07
 
 ### Improved

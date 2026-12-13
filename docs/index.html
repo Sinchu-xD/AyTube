@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="AyTube documentation for downloading YouTube video and audio, extracting stream URLs, and working with metadata from Python or your terminal.">
+  <title>AyTube Documentation</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="docs.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#overview" aria-label="AyTube documentation">
+      <span class="brand-mark" aria-hidden="true"></span><strong>AyTube</strong>
+    </a>
+    <span class="top-divider" aria-hidden="true"></span>
+    <span class="top-label">Documentation</span>
+    <div class="top-actions">
+      <button class="search-trigger" type="button" id="open-search" hidden>
+        <span class="search-icon" aria-hidden="true"></span><span>Search docs</span><kbd>/</kbd>
+      </button>
+      <button class="theme-toggle" type="button" id="toggle-theme" aria-label="Dark theme" aria-pressed="false" hidden>
+        <span class="theme-icon" aria-hidden="true">◐</span>
+      </button>
+      <a class="github-link" href="https://github.com/Sinchu-xD/AyTube">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <div class="layout" id="overview">
+    <aside class="sidebar">
+      <nav class="side-nav" aria-label="Documentation">
+        <p>START HERE</p>
+        <a href="#overview" aria-current="location">Overview</a>
+        <a href="#installation">Installation</a>
+        <a href="#quick-start">Quick start</a>
+        <p>REFERENCE</p>
+        <a href="#cli">CLI commands</a>
+        <a href="#options">CLI options</a>
+        <a href="#python-api">Python API</a>
+        <p>RESOURCES</p>
+        <a href="#configuration">Configuration</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+        <a href="#testing">Testing</a>
+        <a href="#changelog">Changelog</a>
+      </nav>
+      <a class="sidebar-package" href="https://pypi.org/project/aytube/">AyTube on PyPI <span aria-hidden="true">↗</span></a>
+    </aside>
+
+    <main id="main" class="content">
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow"><span></span> PYTHON LIBRARY &amp; CLI</p>
+          <h1>AyTube</h1>
+          <p class="hero-description">Download YouTube video and audio, extract direct stream URLs, and inspect metadata from Python or your terminal.</p>
+          <div class="hero-actions">
+            <a class="button primary" href="#installation">Get started <span aria-hidden="true">→</span></a>
+            <a class="button secondary" href="#cli">CLI reference</a>
+          </div>
+        </div>
+        <div class="terminal" aria-label="AyTube command examples">
+          <div class="terminal-header">
+            <div class="terminal-lights" aria-hidden="true"><i></i><i></i><i></i></div>
+            <span>Terminal</span>
+            <span>bash</span>
+          </div>
+          <div class="terminal-body">
+            <div><span class="prompt">$</span><code>python -m pip install -U aytube</code></div>
+            <div><span class="prompt">$</span><code>aytube list dQw4w9WgXcQ</code></div>
+            <div class="terminal-output"><code>ITAG&nbsp;&nbsp; RES&nbsp;&nbsp; FPS&nbsp;&nbsp; SIZE&nbsp;&nbsp; CODEC</code></div>
+            <div><span class="prompt">$</span><code>aytube get dQw4w9WgXcQ -q 1080p</code></div>
+          </div>
+          <p class="terminal-note"><span></span> Python 3.10+ · No Python runtime dependencies</p>
+        </div>
+      </div>
+
+      <section id="installation" class="doc-section" aria-labelledby="installation-title" data-search="pip python pypi ffmpeg node install requirements">
+        <h2 id="installation-title">Installation</h2>
+        <p>Install AyTube with Python 3.10 or newer. Put FFmpeg on your PATH to combine separate video and audio tracks. Node.js is used for player JavaScript transforms when required.</p>
+        <div class="snippet">
+          <pre><code>python -m pip install -U aytube
+aytube --version
+aytube --help</code></pre>
+        </div>
+        <details>
+          <summary>Install the GitHub version</summary>
+          <div class="snippet"><pre><code>python -m pip install "git+https://github.com/Sinchu-xD/AyTube.git"</code></pre></div>
+        </details>
+      </section>
+
+      <section id="quick-start" class="doc-section" aria-labelledby="quick-start-title">
+        <h2 id="quick-start-title">Quick start</h2>
+        <p>Commands accept an 11-character video ID or a YouTube URL. Use <code>list</code> to see the formats a video offers.</p>
+        <div class="quick-grid">
+          <article class="quick-card">
+            <span class="quick-icon" aria-hidden="true">↓</span>
+            <h3>Download a video</h3>
+            <div class="snippet"><pre><code>aytube download dQw4w9WgXcQ -q 720p</code></pre></div>
+          </article>
+          <article class="quick-card">
+            <span class="quick-icon" aria-hidden="true">↗</span>
+            <h3>Get a stream URL</h3>
+            <div class="snippet"><pre><code>aytube get dQw4w9WgXcQ -a</code></pre></div>
+          </article>
+          <article class="quick-card">
+            <span class="quick-icon" aria-hidden="true">{ }</span>
+            <h3>Inspect metadata</h3>
+            <div class="snippet"><pre><code>aytube info dQw4w9WgXcQ --json</code></pre></div>
+          </article>
+        </div>
+      </section>
+
+      <section id="cli" class="doc-section" aria-labelledby="cli-title">
+        <h2 id="cli-title">CLI commands</h2>
+        <p>Use <code>python -m aytube</code> anywhere you see <code>aytube</code> if your scripts directory is outside PATH. Passing a video URL or ID by itself runs <code>download</code>.</p>
+        <div class="command-list">
+          <article id="command-get" class="command" data-search="direct URL verify stream extraction">
+            <h3><code>get</code> Get a direct stream URL</h3>
+            <div class="snippet"><pre><code>aytube get dQw4w9WgXcQ -q 1080p
+aytube get dQw4w9WgXcQ -f 251 --json</code></pre></div>
+          </article>
+          <article id="command-list" class="command" data-search="formats itags codecs available audio">
+            <h3><code>list</code> List formats, itags and codecs</h3>
+            <div class="snippet"><pre><code>aytube list dQw4w9WgXcQ
+aytube list dQw4w9WgXcQ -a --json</code></pre></div>
+          </article>
+          <article id="command-download" class="command" data-search="save media video audio mp4 webm m4a ffmpeg">
+            <h3><code>download</code> Save video or audio</h3>
+            <div class="snippet"><pre><code>aytube download dQw4w9WgXcQ -q 1080p -o video.mp4
+aytube download dQw4w9WgXcQ -a -q high -o downloads/
+aytube dQw4w9WgXcQ -q 360p</code></pre></div>
+            <p>A directory path ending in a separator is created if needed. Leaving the audio filename to AyTube preserves the container extension.</p>
+          </article>
+          <article id="command-resume" class="command" data-search="partial interrupted range continue">
+            <h3><code>resume</code> Continue a partial stream file</h3>
+            <div class="snippet"><pre><code>aytube resume dQw4w9WgXcQ -f 18 -o video.mp4</code></pre></div>
+            <p>Use the same itag and output path as the partial file. This command writes one stream. To retry a download that uses FFmpeg to combine tracks, rerun <code>download</code>.</p>
+          </article>
+          <article id="command-batch" class="command" data-search="bulk multiple downloads concurrent workers text file">
+            <h3><code>batch</code> Download a list of videos</h3>
+            <div class="snippet"><pre><code>printf '%s\n' dQw4w9WgXcQ jNQXAC9IVRw &gt; urls.txt
+aytube batch urls.txt -q 720p -n 3 -o downloads/ --json</code></pre></div>
+            <p>Use one URL or ID per line. Blank lines and lines starting with <code>#</code> are skipped. The exit status is nonzero if a download fails or there are no entries.</p>
+          </article>
+          <article id="command-info" class="command" data-search="title metadata channel duration views">
+            <h3><code>info</code> Show video metadata</h3>
+            <div class="snippet"><pre><code>aytube info dQw4w9WgXcQ --json</code></pre></div>
+          </article>
+          <article id="command-subs" class="command" data-search="captions tracks subtitles language">
+            <h3><code>subs</code> List caption tracks</h3>
+            <div class="snippet"><pre><code>aytube subs dQw4w9WgXcQ --json</code></pre></div>
+          </article>
+          <article id="command-search" class="command" data-search="find videos keywords query">
+            <h3><code>search</code> Find video results</h3>
+            <div class="snippet"><pre><code>aytube search "lofi hip hop" -N 5 --json</code></pre></div>
+          </article>
+          <article id="command-thumb" class="command" data-search="download thumbnail image jpeg">
+            <h3><code>thumb</code> Save a video thumbnail</h3>
+            <div class="snippet"><pre><code>aytube thumb dQw4w9WgXcQ -o thumbnail.jpg</code></pre></div>
+          </article>
+          <article id="command-chapters" class="command" data-search="markers timestamps">
+            <h3><code>chapters</code> List chapter markers</h3>
+            <div class="snippet"><pre><code>aytube chapters dQw4w9WgXcQ --json</code></pre></div>
+          </article>
+          <article id="command-related" class="command" data-search="recommendations suggested videos">
+            <h3><code>related</code> List related videos</h3>
+            <div class="snippet"><pre><code>aytube related dQw4w9WgXcQ -N 5 --json</code></pre></div>
+          </article>
+          <article id="command-setup" class="command" data-search="settings setup wizard show config help version">
+            <h3><code>setup</code> and <code>show</code> Manage configuration</h3>
+            <div class="snippet"><pre><code>aytube setup
+aytube show</code></pre></div>
+          </article>
+        </div>
+      </section>
+
+      <section id="options" class="doc-section" aria-labelledby="options-title">
+        <h2 id="options-title">CLI options</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Option</th><th scope="col">What it does</th></tr></thead>
+            <tbody>
+              <tr><td><code>-q, --quality</code></td><td>Video presets such as <code>best</code>, <code>2160p</code>, <code>1440p</code>, <code>1080p</code>, <code>720p</code>, <code>480p</code> and <code>360p</code>. With <code>-a</code>, choose <code>high</code>, <code>medium</code> or <code>low</code>.</td></tr>
+              <tr><td><code>-a, --audio</code></td><td>Only consider audio formats when listing or selecting streams.</td></tr>
+              <tr><td><code>-f, --format</code></td><td>Select by numeric itag for <code>get</code>, <code>download</code>, <code>resume</code> or <code>batch</code>. Takes precedence over quality.</td></tr>
+              <tr><td><code>-o, --output</code></td><td>Output file or directory. For <code>batch</code>, supply a directory.</td></tr>
+              <tr><td><code>-c, --cookies</code></td><td>Use a Netscape-format cookie file.</td></tr>
+              <tr><td><code>-p, --proxy</code></td><td>Use an HTTP or HTTPS proxy.</td></tr>
+              <tr><td><code>-j, --json</code></td><td>Structured output for <code>get</code>, <code>list</code>, <code>info</code>, <code>subs</code>, <code>search</code>, <code>chapters</code>, <code>related</code> and <code>batch</code>.</td></tr>
+              <tr><td><code>-n, --concurrent</code></td><td>Batch workers. Defaults to 1.</td></tr>
+              <tr><td><code>-N, --max-results</code></td><td>Result cap for <code>search</code> and <code>related</code>. Defaults to 20.</td></tr>
+              <tr><td><code>--no-verify</code></td><td>Skip stream reachability checks for <code>get</code> and <code>resume</code>.</td></tr>
+              <tr><td><code>--quiet</code></td><td>Suppress download progress.</td></tr>
+              <tr><td><code>-v, --verbose</code></td><td>Show error tracebacks.</td></tr>
+              <tr><td><code>-h, --help</code></td><td>Show the CLI help.</td></tr>
+              <tr><td><code>--version</code></td><td>Show the installed version.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>Common itags</h3>
+        <p>Use <code>aytube list VIDEO</code> to check which itags a video offers.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Itag</th><th scope="col">Format</th></tr></thead>
+            <tbody>
+              <tr><td><code>401</code> / <code>313</code></td><td>2160p video, MP4 / WebM</td></tr>
+              <tr><td><code>400</code> / <code>271</code></td><td>1440p video, MP4 / WebM</td></tr>
+              <tr><td><code>137</code> / <code>248</code></td><td>1080p video, MP4 / WebM</td></tr>
+              <tr><td><code>136</code> / <code>135</code></td><td>720p / 480p video, MP4</td></tr>
+              <tr><td><code>18</code></td><td>360p video with AAC audio, MP4</td></tr>
+              <tr><td><code>251</code> / <code>140</code> / <code>249</code></td><td>Opus in WebM, AAC in M4A, or lower-bitrate Opus in WebM</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="python-api" class="doc-section" aria-labelledby="python-api-title" data-search="playlist channel caption StreamResult functions">
+        <h2 id="python-api-title">Python API</h2>
+        <p>Stream selection returns a <code>StreamResult</code> with the direct URL, itag, quality, container, codecs, and size when available.</p>
+        <div class="snippet"><pre><code>from aytube import download, get_metadata, get_stream_url, search
+
+video_id = "dQw4w9WgXcQ"
+stream = get_stream_url(video_id, quality="1080p")
+audio = get_stream_url(video_id, quality=251, audio_only=True)
+path = download(video_id, output="downloads/", quality="720p")
+metadata = get_metadata(video_id)
+results = search("lofi hip hop", max_results=5)</code></pre></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Task</th><th scope="col">Public API</th></tr></thead>
+            <tbody>
+              <tr><td>Extract and verify</td><td><code>get_stream_url</code>, <code>list_formats</code>, <code>verify_stream</code>, <code>extract_video_id</code>, <code>StreamResult</code></td></tr>
+              <tr><td>Download</td><td><code>download</code>, <code>download_with_resume</code>, <code>batch_download</code>, <code>get_file_size</code></td></tr>
+              <tr><td>Discover</td><td><code>search</code>, <code>list_playlist</code>, <code>get_related_videos</code></td></tr>
+              <tr><td>Inspect</td><td><code>get_metadata</code>, <code>list_subtitles</code>, <code>get_chapters</code>, <code>get_channel_info</code>, <code>bypass_age_check</code></td></tr>
+              <tr><td>Images</td><td><code>get_thumbnails</code>, <code>download_thumbnail</code>, <code>get_channel_avatar</code></td></tr>
+              <tr><td>Configure</td><td><code>find_cookies_path</code>, <code>load_config</code>, <code>save_config</code>, <code>get_config</code>, <code>set_config</code>, <code>setup_wizard</code>, <code>show_config</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details>
+          <summary>Playlists, channels, captions and resumed media</summary>
+          <div class="snippet"><pre><code>from aytube import (
+    download_with_resume, get_channel_info, get_chapters,
+    get_related_videos, get_stream_url, list_formats,
+    list_playlist, list_subtitles,
+)
+
+video_id = "dQw4w9WgXcQ"
+formats = list_formats(video_id)
+captions = list_subtitles(video_id)
+chapters = get_chapters(video_id)
+related = get_related_videos(video_id, max_results=5)
+playlist = list_playlist("PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi", max_results=10)
+channel = get_channel_info("@RickAstleyYT")
+
+stream = get_stream_url(video_id, quality=18, cookies_file="cookies.txt")
+path = download_with_resume(stream.url, "partial-video.mp4")</code></pre></div>
+        </details>
+        <a class="text-link" href="https://github.com/Sinchu-xD/AyTube/tree/main/examples">Browse runnable examples <span aria-hidden="true">↗</span></a>
+      </section>
+
+      <section id="configuration" class="doc-section" aria-labelledby="config-title" data-search="settings config proxy cookie browser environment timeout">
+        <h2 id="config-title">Configuration and cookies</h2>
+        <p>Run <code>aytube setup</code> to save your cookie path, proxy, and default quality. AyTube stores this configuration in <code>~/.config/aytube/config.json</code>. The file also supports <code>default_audio_only</code>, <code>default_output_dir</code>, <code>default_timeout</code>, and <code>verify_streams</code>.</p>
+        <div class="snippet"><pre><code>aytube get dQw4w9WgXcQ -c "/path/to/cookies.txt"
+AYTUBE_COOKIES_FILE="/path/to/cookies.txt" aytube info dQw4w9WgXcQ
+aytube get dQw4w9WgXcQ -p "http://127.0.0.1:8080"</code></pre></div>
+        <p>AyTube checks the explicit path first, then <code>AYTUBE_COOKIES_FILE</code>, <code>YOUTUBE_COOKIES_FILE</code> and <code>AYTG_COOKIES_FILE</code>, saved settings, and common filenames in standard locations. Keep exported cookies private.</p>
+        <a class="text-link" href="https://github.com/Sinchu-xD/AyTube/tree/main/extension">Browser cookie exporter <span aria-hidden="true">↗</span></a>
+      </section>
+
+      <section id="troubleshooting" class="doc-section" aria-labelledby="trouble-title" data-search="errors authentication unavailable ffmpeg node expired">
+        <h2 id="trouble-title">Troubleshooting</h2>
+        <dl class="faq">
+          <div><dt>A format or itag is unavailable</dt><dd>Run <code>aytube list VIDEO</code> and pick an itag from the results. Resolution presets can select another available resolution.</dd></div>
+          <div><dt>A download has video only</dt><dd>Install FFmpeg and use <code>download</code> to combine separate tracks. For a single file with both tracks, select a muxed itag from <code>list</code>.</dd></div>
+          <div><dt>A direct URL stops working</dt><dd>Extract a fresh URL with <code>get</code>. Direct URLs expire and may depend on the network or proxy used for extraction.</dd></div>
+          <div><dt>YouTube requests authentication</dt><dd>Export fresh Netscape cookies from your own browser session and pass the file to AyTube.</dd></div>
+          <div><dt>A player transform fails</dt><dd>Check <code>node --version</code> and update AyTube. Report persistent errors with the command and version and omit signed URLs or credentials.</dd></div>
+        </dl>
+      </section>
+
+      <section id="testing" class="doc-section" aria-labelledby="testing-title">
+        <h2 id="testing-title">Testing</h2>
+        <p>The unittest suite exercises offline fixtures. The stream and shell suites also need access to YouTube and its CDN.</p>
+        <div class="snippet"><pre><code>python -m unittest discover -v
+PYTHONPATH=. python tests/test_stream.py
+PYTHONPATH=. bash tests/test_cli.sh</code></pre></div>
+        <p>The shell suite accepts <code>--cookies FILE</code> and <code>--proxy URL</code>. Set <code>VIDEO_URL</code>, <code>VIDEO_ITAG</code> and <code>AUDIO_ITAG</code> to test a different video and format pair.</p>
+      </section>
+
+      <section id="changelog" class="doc-section" aria-labelledby="changelog-title">
+        <h2 id="changelog-title">Changelog</h2>
+        <div class="release-list">
+          <div><a href="https://github.com/Sinchu-xD/AyTube/blob/main/CHANGELOG.md#224---2026-12-13"><code>2.2.4</code></a><p>Web and TV player signature handling, CDN verification, safer redirects, validated Range resumes, exact CLI itags, audio muxing, <code>--version</code>, and this documentation site.</p></div>
+          <div><a href="https://github.com/Sinchu-xD/AyTube/blob/main/CHANGELOG.md#223---2026-12-07"><code>2.2.3</code></a><p>Gzip keep-alive requests, fast <code>MWEB</code> search and <code>/next</code> caches, and shared metadata caches.</p></div>
+          <div><a href="https://github.com/Sinchu-xD/AyTube/blob/main/CHANGELOG.md#222---2026-12-07"><code>2.2.2</code></a><p>Stdlib keep-alive HTTPS pool, self-healing warm Node worker, parallel oEmbed prefetch, and <code>--no-verify</code>.</p></div>
+        </div>
+        <a class="text-link" href="https://github.com/Sinchu-xD/AyTube/blob/main/CHANGELOG.md">Read the full changelog <span aria-hidden="true">↗</span></a>
+      </section>
+
+      <footer class="footer">
+        <span>AyTube · MIT License</span>
+        <a href="https://github.com/Sinchu-xD/AyTube/issues">Report an issue <span aria-hidden="true">↗</span></a>
+      </footer>
+    </main>
+  </div>
+
+  <dialog id="search-dialog" aria-labelledby="search-title">
+    <form method="dialog" class="search-header">
+      <label id="search-title" for="search-input">Search docs</label>
+      <button type="submit" aria-label="Close search">Esc</button>
+    </form>
+    <input id="search-input" type="search" placeholder="Try format, cookies, or resume…" autocomplete="off">
+    <ul id="search-results" aria-label="Search results"></ul>
+    <p id="search-empty" role="status" hidden>No matching sections.</p>
+  </dialog>
+  <div class="sr-only" id="copy-status" role="status"></div>
+</body>
+</html>

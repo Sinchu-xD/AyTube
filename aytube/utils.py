@@ -174,7 +174,7 @@ def load_cookie_data(cookies_file: str | None = None) -> tuple[str, str, str | N
     pairs: list[str] = []
     cmap: dict[str, str] = {}
     for c in cj:
-        if c.value:
+        if c.value and c.domain in {".youtube.com", "www.youtube.com", ".www.youtube.com"}:
             cmap[c.name] = c.value
             pairs.append(f"{c.name}={c.value}")
 
@@ -253,15 +253,44 @@ class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
         return self.do_open(_IPv4HTTPSConnection, req, context=self._context)
 
 
+_ORIGIN_HEADERS = {
+    "authorization", "cookie", "cookie2", "host", "origin", "proxy-authorization", "referer",
+    "x-goog-authuser", "x-goog-visitor-id", "x-origin", "x-potoken",
+}
+
+
+def _http_origin(url: str) -> tuple[str, str, int]:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Expected an HTTP or HTTPS URL with a hostname.")
+    port = parsed.port
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+    return parsed.scheme, parsed.hostname, port
+
+
+class _OriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and _http_origin(req.full_url) != _http_origin(newurl):
+            for name in tuple(redirected.headers):
+                if name.lower() in _ORIGIN_HEADERS:
+                    redirected.remove_header(name)
+        return redirected
+
+
 def build_opener(cookies_file: str | None = None, proxy: str | None = None) -> urllib.request.OpenerDirector:
     """
     Build a standard urllib OpenerDirector with IPv4 preference, cookie jar, and proxy support.
     """
-    handlers: list[Any] = [_IPv4HTTPHandler(), _IPv4HTTPSHandler()]
+    handlers: list[Any] = [_IPv4HTTPHandler(), _IPv4HTTPSHandler(), _OriginRedirectHandler()]
     cf = find_cookies_path(cookies_file)
     if cf:
         try:
-            cj = http.cookiejar.MozillaCookieJar()
+            policy = http.cookiejar.DefaultCookiePolicy(
+                strict_ns_domain=http.cookiejar.DefaultCookiePolicy.DomainStrictNonDomain,
+            )
+            cj = http.cookiejar.MozillaCookieJar(policy=policy)
             cj.load(cf, ignore_discard=True, ignore_expires=True)
             handlers.append(urllib.request.HTTPCookieProcessor(cj))
         except Exception:
@@ -339,6 +368,7 @@ def http_request(
     """
     req_headers = dict(headers or {})
     req_headers.setdefault("Accept-Encoding", "gzip")
+    origin = _http_origin(url)
 
     if proxy:
         opener = build_opener(cookies_file, proxy)
@@ -409,9 +439,22 @@ def http_request(
 
         if status in (301, 302, 303, 307, 308) and resp_hdrs.get("location"):
             current_url = urllib.parse.urljoin(current_url, resp_hdrs["location"])
-            if status in (301, 302, 303) and current_method == "POST":
+            next_origin = _http_origin(current_url)
+            if next_origin != origin:
+                req_headers = {
+                    name: value for name, value in req_headers.items()
+                    if name.lower() not in _ORIGIN_HEADERS
+                }
+            origin = next_origin
+            if (status in (301, 302) and current_method == "POST") or (
+                status == 303 and current_method != "HEAD"
+            ):
                 current_method = "GET"
                 current_body = None
+                req_headers = {
+                    name: value for name, value in req_headers.items()
+                    if name.lower() not in {"content-length", "content-type", "transfer-encoding"}
+                }
             continue
 
         if status >= 400:
@@ -445,9 +488,10 @@ def fetch_page(
         url = f"https://www.youtube.com/watch?v={video_id}"
 
     attempts: list[str | None] = []
-    cf = find_cookies_path(cookies_file)
-    if cf:
-        attempts.append(cf)
+    if _http_origin(url) == ("https", "www.youtube.com", 443):
+        cf = find_cookies_path(cookies_file)
+        if cf:
+            attempts.append(cf)
     attempts.append(None)
 
     last_exc: Exception | None = None
@@ -567,7 +611,8 @@ def load_config() -> dict:
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
         merged = dict(DEFAULT_CONFIG)
-        merged.update(data)
+        if isinstance(data, dict):
+            merged.update(data)
         return merged
     except (json.JSONDecodeError, OSError):
         return dict(DEFAULT_CONFIG)
@@ -627,6 +672,16 @@ def setup_wizard():
 
 
 # String and formatting helpers
+
+def _output_path(output: str | None, filename: str) -> str:
+    if not output:
+        return filename
+    path = os.fspath(output)
+    if os.path.isdir(path) or path.endswith(os.sep):
+        os.makedirs(path, exist_ok=True)
+        return os.path.join(path, filename)
+    return path
+
 
 def safe_filename(name: str, max_len: int = 100) -> str:
     """Sanitize arbitrary video titles for use as filesystem file names."""

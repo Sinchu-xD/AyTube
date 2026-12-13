@@ -6,7 +6,8 @@ include CHANGELOG.md
 recursive-include assets *.svg
 recursive-include examples *.py
 recursive-include tests *.py *.sh
-recursive-include extension *
+include extension/README.md extension/manifest.json extension/popup.html extension/popup.js extension/extension.zip
+include docs/.nojekyll docs/index.html docs/styles.css docs/docs.js
 
 # Exclude user credentials, temporary files, and media artifacts
 exclude *cookie*.txt
@@ -23,6 +24,7 @@ exclude *.jpg
 exclude *.jpeg
 exclude *.png
 exclude *.log
+include extension/icons/icon16.png extension/icons/icon48.png extension/icons/icon128.png
 recursive-exclude aytube/__pycache__ *
 recursive-exclude tests/__pycache__ *
 recursive-exclude * __pycache__

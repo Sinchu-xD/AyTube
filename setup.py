@@ -5,7 +5,7 @@ README = (Path(__file__).resolve().parent / "README.md").read_text(encoding="utf
 
 setup(
     name="aytube",
-    version="2.2.3",
+    version="2.2.4",
     description=(
         "Zero-dependency Python YouTube video & audio downloader and direct stream URL "
         "extractor (4K/1080p/Opus, TVHTML5 + cookies, 2 MB Range chunks, FFmpeg mux & CLI)."
@@ -63,7 +63,7 @@ setup(
     project_urls={
         "Homepage": "https://github.com/Sinchu-xD/AyTube",
         "Repository": "https://github.com/Sinchu-xD/AyTube",
-        "Documentation": "https://github.com/Sinchu-xD/AyTube#readme",
+        "Documentation": "https://sinchu-xd.github.io/AyTube/",
         "PyPI": "https://pypi.org/project/aytube/",
         "Changelog": "https://github.com/Sinchu-xD/AyTube/blob/main/CHANGELOG.md",
         "Issues": "https://github.com/Sinchu-xD/AyTube/issues",

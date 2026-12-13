@@ -13,6 +13,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -228,23 +229,20 @@ def _has_formats(resp: dict[str, Any]) -> bool:
     return any(f.get("url") or f.get("signatureCipher") or f.get("cipher") for f in fmts)
 
 
-def fetch_player_response_with_js(
+def _iter_player_responses(
     video_id: str,
     cookies_file: str | None = None,
     proxy: str | None = None,
     timeout: int = 30,
     client: dict | None = None,
     po_token: str | None = None,
-) -> tuple[dict, str | None]:
-    """
-    Fetch player response JSON along with accompanying player JS code (if TVHTML5 was used).
-    """
+) -> Iterator[tuple[dict, str | None]]:
+    """Yield the responses from the configured player profiles in priority order."""
     cookie_hdr, _, _ = load_cookie_data(cookies_file)
 
     if client:
         profiles = [client]
     elif cookie_hdr:
-        # Authenticated TVHTML5 bypasses YouTube bot checks and age gates
         profiles = [
             CLIENT_PROFILES["TV"],
             CLIENT_PROFILES["ANDROID_VR"],
@@ -257,8 +255,6 @@ def fetch_player_response_with_js(
             CLIENT_PROFILES["TV"],
             CLIENT_PROFILES["WEB"],
         ]
-
-    last_response: dict = {}
 
     for profile in profiles:
         cname = profile.get("clientName", "")
@@ -317,11 +313,10 @@ def fetch_player_response_with_js(
                 timeout=timeout,
             )
             response_data = json.loads(raw.decode("utf-8"))
-            last_response = response_data
-            if _has_formats(response_data):
-                return response_data, player_js
-            # If TV sts expired, force refresh once
-            if is_tv and response_data.get("playabilityStatus", {}).get("reason", "").startswith("The page needs"):
+            if (
+                is_tv and not _has_formats(response_data)
+                and response_data.get("playabilityStatus", {}).get("reason", "").startswith("The page needs")
+            ):
                 tv_ctx = get_tv_player_context(
                     cookies_file=cookies_file, proxy=proxy, timeout=timeout, force_refresh=True
                 )
@@ -338,12 +333,25 @@ def fetch_player_response_with_js(
                         timeout=timeout,
                     )
                     response_data = json.loads(raw2.decode("utf-8"))
-                    last_response = response_data
-                    if _has_formats(response_data):
-                        return response_data, player_js
         except Exception:
             continue
+        yield response_data, player_js
 
+
+def fetch_player_response_with_js(
+    video_id: str,
+    cookies_file: str | None = None,
+    proxy: str | None = None,
+    timeout: int = 30,
+    client: dict | None = None,
+    po_token: str | None = None,
+) -> tuple[dict, str | None]:
+    """Fetch the first player response with formats and its accompanying player JS."""
+    last_response: dict = {}
+    for response, player_js in _iter_player_responses(video_id, cookies_file, proxy, timeout, client, po_token):
+        if _has_formats(response):
+            return response, player_js
+        last_response = response
     return last_response, None
 
 

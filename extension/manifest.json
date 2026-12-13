@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AyTube Cookie Exporter",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Export YouTube cookies in Netscape format in one click for AyTube and yt-dlp.",
   "permissions": [
     "cookies",

@@ -1,96 +1,94 @@
-#!/bin/bash
-# End-to-end CLI tests for aytube
-# Usage: bash tests/test_cli.sh [--proxy URL] [--cookies FILE]
+#!/usr/bin/env bash
+# Live CLI smoke test. Run from the checkout with PYTHONPATH=.
+set -euo pipefail
 
-set -e
+video="${VIDEO_URL:-dQw4w9WgXcQ}"
+video_itag="${VIDEO_ITAG:-18}"
+audio_itag="${AUDIO_ITAG:-140}"
+delay="${DELAY:-1}"
+connection_args=()
 
-PROXY=""
-COOKIES=""
-TEST_URL="https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-TEST_ID="dQw4w9WgXcQ"
-SEARCH_QUERY="lofi hip hop"
-DELAY="${DELAY:-1}"
-
-# Parse optional arguments
-while [ $# -gt 0 ]; do
+while (($#)); do
     case "$1" in
-        --proxy) PROXY="-p $2"; shift 2 ;;
-        --cookies) COOKIES="-c $2"; shift 2 ;;
-        *) shift ;;
+        --proxy|--cookies)
+            if (($# < 2)); then
+                echo "$1 requires a value" >&2
+                exit 2
+            fi
+            connection_args+=("$1" "$2")
+            shift 2
+            ;;
+        *)
+            echo "Usage: $0 [--proxy URL] [--cookies FILE]" >&2
+            exit 2
+            ;;
     esac
 done
 
-ARGS="$PROXY $COOKIES"
-echo "========================================="
-echo "  AyTube CLI Integration Tests"
-echo "========================================="
-echo "Proxy:   ${PROXY:-none}"
-echo "Cookies: ${COOKIES:-auto-detect}"
-echo "Delay:   ${DELAY}s"
-echo ""
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf -- "$tmp_dir"' EXIT
 
-run_step() {
-    echo "--- $1 ---"
-    eval "$2"
-    echo ""
-    sleep "$DELAY"
+cli() {
+    python3 -m aytube "$@" "${connection_args[@]}"
 }
 
-# 1. Metadata
-run_step "1. info (metadata)" \
-    "python3 -m aytube info '$TEST_URL' $ARGS"
+check_json() {
+    local command="$1"
+    local expected="$2"
+    shift 2
+    echo "Checking $command JSON"
+    cli "$command" "$@" --json > "$tmp_dir/$command.json"
+    python3 - "$tmp_dir/$command.json" "$expected" <<'PY'
+import json
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
 
-# 2. Formats
-run_step "2. list (formats)" \
-    "python3 -m aytube list '$TEST_URL' $ARGS"
+result = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+expected = sys.argv[2]
+if expected.isdigit():
+    assert result["itag"] == int(expected), result["itag"]
+    assert urlsplit(result["url"]).scheme == "https"
+elif expected == "info":
+    assert result["title"]
+elif expected == "batch":
+    assert result and all(entry["success"] and Path(entry["path"]).stat().st_size > 0 for entry in result)
+elif expected == "nonempty-list":
+    assert isinstance(result, list) and result
+else:
+    assert isinstance(result, {"dict": dict, "list": list}[expected])
+PY
+    sleep "$delay"
+}
 
-# 3. Stream URL (1080p)
-run_step "3. get (stream URL - 1080p)" \
-    "python3 -m aytube get '$TEST_URL' -q 1080p $ARGS"
+python3 -m aytube --help > /dev/null
+python3 -m aytube --version
+python3 -m aytube show > /dev/null
+check_json info info "$video"
+check_json list nonempty-list "$video"
+check_json get "$video_itag" "$video" -f "$video_itag"
+check_json get "$audio_itag" "$video" -a -f "$audio_itag"
+check_json search nonempty-list "lofi hip hop" -N 5
+check_json subs dict "$video"
+check_json chapters list "$video"
+check_json related list "$video" -N 5
 
-# 4. Audio only stream URL
-run_step "4. get (audio only)" \
-    "python3 -m aytube get '$TEST_URL' -a $ARGS"
+echo "Checking thumbnail download"
+cli thumb "$video" -o "$tmp_dir/thumb.jpg" --quiet
+test -s "$tmp_dir/thumb.jpg"
 
-# 5. JSON output
-run_step "5. info (JSON)" \
-    "python3 -m aytube info '$TEST_URL' -j $ARGS"
+echo "Checking video and audio downloads"
+cli download "$video" -f "$video_itag" -o "$tmp_dir/video.mp4" --quiet
+cli download "$video" -a -f "$audio_itag" -o "$tmp_dir/audio.m4a" --quiet
+test -s "$tmp_dir/video.mp4"
+test -s "$tmp_dir/audio.m4a"
 
-# 6. YouTube Search
-run_step "6. search" \
-    "python3 -m aytube search '$SEARCH_QUERY' $ARGS -N 5"
+echo "Checking resume against the complete download"
+head -c 1024 "$tmp_dir/video.mp4" > "$tmp_dir/resumed.mp4"
+cli resume "$video" -f "$video_itag" -o "$tmp_dir/resumed.mp4" --quiet
+cmp "$tmp_dir/video.mp4" "$tmp_dir/resumed.mp4"
 
-# 7. Subtitles
-run_step "7. subs (subtitles)" \
-    "python3 -m aytube subs '$TEST_URL' $ARGS"
+printf '%s\n' '# AyTube smoke test' "$video" > "$tmp_dir/urls.txt"
+check_json batch batch "$tmp_dir/urls.txt" -f "$video_itag" -n 2 -o "$tmp_dir/batch"
 
-# 8. Thumbnail download
-run_step "8. thumb (thumbnail)" \
-    "python3 -m aytube thumb '$TEST_ID' $ARGS -o /tmp/aytube_test_thumb.jpg"
-
-# 9. Chapters
-run_step "9. chapters" \
-    "python3 -m aytube chapters '$TEST_URL' $ARGS"
-
-# 10. Direct video download
-run_step "10. download (video 360p)" \
-    "python3 -m aytube download '$TEST_URL' -q 360p -o /tmp/aytube_test_dl.mp4 $ARGS" || true
-
-# 11. Audio only download
-run_step "11. download (audio)" \
-    "python3 -m aytube download '$TEST_URL' -a -o /tmp/aytube_test_audio.m4a $ARGS" || true
-
-# 12. Specific format (itag 251)
-run_step "12. get (itag 251)" \
-    "python3 -m aytube get '$TEST_URL' -f 251 $ARGS"
-
-# 13. Help display
-run_step "13. help" \
-    "python3 -m aytube --help"
-
-# Cleanup temporary test files
-rm -f /tmp/aytube_test_thumb.jpg /tmp/aytube_test_dl.mp4 /tmp/aytube_test_audio.m4a
-
-echo "========================================="
-echo "  All CLI integration tests passed!"
-echo "========================================="
+echo "All live CLI checks passed."

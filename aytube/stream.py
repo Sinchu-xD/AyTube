@@ -186,7 +186,7 @@ def quality_rank(quality_str: str) -> int:
 
 def find_best_stream(
     formats: list[dict],
-    quality: str | None = None,
+    quality: str | int | None = None,
     audio_only: bool = False,
     is_live: bool = False,
     itag_content_length: dict | None = None,
@@ -202,29 +202,27 @@ def find_best_stream(
         raise ValueError("No formats with direct URLs available.")
 
     if audio_only:
-        audio_fmts = [f for f in valid if format_type(f) == "audio"]
-        if not audio_fmts:
+        valid = [f for f in valid if format_type(f) == "audio"]
+        if not valid:
             raise ValueError("No audio-only formats available.")
-        best = _pick_best(audio_fmts, "audio", quality or "best", itag_content_length)
-        return _fmt_to_result(best, "audio")
 
-    if not quality or quality.lower() == "best":
-        video_fmts = [f for f in valid if format_type(f) == "video"]
-        if not video_fmts:
-            video_fmts = valid
-        best = _pick_best(video_fmts, "video", "best", itag_content_length)
-    else:
-        try:
-            target_itag = int(quality)
-            matches = [f for f in valid if f.get("itag") == target_itag]
-            if matches:
-                best = _pick_best(matches, "video", "best", itag_content_length)
-            else:
-                best = _pick_best(valid, "video", quality, itag_content_length)
-        except ValueError:
-            best = _pick_best(valid, "video", quality, itag_content_length)
+    target = "best" if quality is None or quality == "" else quality
+    if isinstance(target, int) or target.isdecimal():
+        matches = [f for f in valid if f.get("itag") == int(target)]
+        if matches:
+            ftype = format_type(matches[0])
+            best = _pick_best(matches, ftype, "best", itag_content_length)
+            return _fmt_to_result(best, ftype)
+        # Keep accepting bare resolutions such as "1080" for API callers.
+        if isinstance(target, int) or audio_only or f"{target}p" not in _QUALITY_RANK:
+            raise ValueError(f"Format itag {target} is not available.")
 
-    return _fmt_to_result(best, "video")
+    if not audio_only:
+        video_formats = [f for f in valid if format_type(f) == "video"]
+        valid = video_formats or valid
+    ftype = format_type(valid[0])
+    best = _pick_best(valid, ftype, target, itag_content_length)
+    return _fmt_to_result(best, ftype)
 
 
 def _pick_best(

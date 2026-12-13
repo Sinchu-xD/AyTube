@@ -8,21 +8,22 @@ import json
 import threading
 import time
 import urllib.parse
+from collections.abc import Iterator
 from typing import Any
 
 from .cipher import (
     extract_key,
     has_cipher,
     has_n_parameter,
-    resolve_signature_format,
     solve_formats,
 )
-from .innertube import fetch_player_response_with_js, fetch_playlist
+from .innertube import _iter_player_responses, fetch_playlist
 from .stream import (
     _ITAG_TYPE_MAP,
     StreamResult,
     codec_from_mime,
     find_best_stream,
+    is_video_only,
     parse_mime_type,
     verify_stream,
 )
@@ -38,7 +39,9 @@ from .utils import (
 )
 
 # In-memory format cache (TTL 300s) to reduce redundant requests
-_FORMAT_CACHE: dict[str, tuple[list[dict], dict[int, int], float, str]] = {}
+_FORMAT_CACHE: dict[
+    tuple[str, str | None, str | None, str], tuple[list[dict], dict[int, int], float, str, bool]
+] = {}
 _CACHE_TTL = 300
 
 
@@ -81,12 +84,7 @@ def _process_formats_html(
         except Exception:
             js_code = None
 
-    solve_formats(all_formats, js_code, aes_key=html_key)
-    for fmt in all_formats:
-        if not fmt.get("url"):
-            fmt["url"] = resolve_signature_format(fmt)
-
-    return all_formats
+    return solve_formats(all_formats, js_code, aes_key=html_key)
 
 
 def _fetch_html_player(
@@ -168,23 +166,28 @@ def _resolve_formats_from_response(
     if fetch_method == "innertube":
         if player_js or has_cipher(all_formats) or has_n_parameter(all_formats):
             solve_formats(all_formats, player_js)
-        else:
-            for fmt in all_formats:
-                fmt.pop("sp", None)
-                fmt.pop("s", None)
-                if not fmt.get("url"):
-                    fmt["url"] = resolve_signature_format(fmt)
     else:
         all_formats = _process_formats_html(all_formats, html or "", cookies, proxy, timeout)
 
     return all_formats, itag_content_length, title, is_live
 
 
+def _stream_candidates(
+    video_id: str, cookies: str | None, proxy: str | None, timeout: int, method: str,
+) -> Iterator[tuple[str, dict, str | None, str | None]]:
+    if method in ("auto", "innertube"):
+        for response, player_js in _iter_player_responses(video_id, cookies, proxy, timeout):
+            yield "innertube", response, player_js, None
+    if method in ("auto", "html"):
+        response, html = _fetch_html_player(video_id, cookies, proxy, timeout)
+        yield "html", response, None, html
+
+
 def get_stream_url(
     url: str,
     cookies_file: str | None = None,
     proxy: str | None = None,
-    quality: str | None = None,
+    quality: str | int | None = None,
     audio_only: bool = False,
     verify: bool = True,
     timeout: int = 30,
@@ -192,6 +195,9 @@ def get_stream_url(
 ) -> StreamResult:
     """
     Extract direct Google Video stream URL from a YouTube URL or video ID.
+
+    Pass an integer quality to request an exact itag. With verify=True, raise
+    RuntimeError if a non-live stream cannot be verified.
     """
     video_id = extract_video_id(url)
     if not video_id:
@@ -200,114 +206,77 @@ def get_stream_url(
     cookies = find_cookies_path(cookies_file)
 
     # 1. Cache hit check
-    cache_key = f"{video_id}:{cookies or ''}:{proxy or ''}:{method}"
-    now = time.time()
+    cache_key = (video_id, cookies, proxy, method)
     cached = _FORMAT_CACHE.get(cache_key)
     if cached:
-        cached_formats, cached_cl, cached_ts, cached_title = cached
-        if now - cached_ts < _CACHE_TTL:
-            result = find_best_stream(
-                cached_formats, quality=quality, audio_only=audio_only, is_live=False, itag_content_length=cached_cl
-            )
-            result.title = cached_title
-            result.video_id = video_id
-            if result.itag and result.itag in cached_cl:
-                result.size = cached_cl[result.itag]
-            return result
-
-    use_html = method in ("auto", "html")
-    use_innertube = method in ("auto", "innertube")
-
-    player_response = None
-    player_js = None
-    html = None
-    fetch_method = None
+        cached_formats, cached_cl, cached_ts, cached_title, cached_live = cached
+        if time.monotonic() - cached_ts < _CACHE_TTL:
+            try:
+                result = find_best_stream(
+                    cached_formats, quality=quality, audio_only=audio_only,
+                    is_live=cached_live, itag_content_length=cached_cl,
+                )
+            except ValueError:
+                pass
+            else:
+                result.title = cached_title
+                result.video_id = video_id
+                if not verify or cached_live:
+                    return result
+                checked_size = verify_stream(result.url, cookies_file=cookies, proxy=proxy, timeout=timeout)
+                if checked_size > 0:
+                    result.size = result.size or checked_size
+                    return result
 
     title_box = [""]
     title_thread: threading.Thread | None = None
-    if use_innertube and cookies:
+    if method in ("auto", "innertube") and cookies:
         def _bg_title():
             title_box[0] = _fetch_oembed_title(video_id, cookies=cookies, proxy=proxy, timeout=timeout)
 
         title_thread = threading.Thread(target=_bg_title, daemon=True)
         title_thread.start()
 
-    # Priority 1: Innertube API (TVHTML5 with SAPISIDHASH + cipher/n solver, or ANDROID_VR)
-    if use_innertube:
-        try:
-            resp, pjs = fetch_player_response_with_js(video_id, cookies_file=cookies, proxy=proxy, timeout=timeout)
-            sd = resp.get("streamingData", {})
-            fmts = sd.get("formats", []) + sd.get("adaptiveFormats", [])
-            if any(f.get("url") or f.get("signatureCipher") or f.get("cipher") for f in fmts):
-                player_response = resp
-                player_js = pjs
-                fetch_method = "innertube"
-        except Exception:
-            player_response = None
-
-    # Priority 2: HTML scraping fallback
-    if not player_response and use_html:
-        player_response, html = _fetch_html_player(video_id, cookies, proxy, timeout)
-        fetch_method = "html"
-
-    if not player_response or not fetch_method:
-        raise RuntimeError("Failed to retrieve YouTube player response.")
-
-    if title_thread is not None and not player_response.get("videoDetails", {}).get("title"):
-        title_thread.join(timeout=2.0)
-
-    all_formats, itag_content_length, title, is_live = _resolve_formats_from_response(
-        player_response,
-        fetch_method=fetch_method,
-        player_js=player_js,
-        html=html,
-        cookies=cookies,
-        proxy=proxy,
-        timeout=timeout,
-        prefetched_title=title_box[0],
-    )
-
-    result = find_best_stream(
-        all_formats, quality=quality, audio_only=audio_only, is_live=is_live, itag_content_length=itag_content_length
-    )
-    result.title = title
-    result.video_id = video_id
-
-    # Reachability verification if requested
-    if verify and result.url and not is_live:
-        checked_size = verify_stream(result.url, cookies_file=cookies, proxy=proxy, timeout=timeout)
-        if checked_size > 0 and result.size == 0:
-            result.size = checked_size
-        elif checked_size == 0 and method == "auto" and fetch_method == "innertube" and use_html:
-            # Fallback to HTML extraction if innertube stream URL returned 403/unreachable
+    last_error: Exception | None = None
+    verification_error: RuntimeError | None = None
+    try:
+        for source, response, player_js, html in _stream_candidates(video_id, cookies, proxy, timeout, method):
+            if title_thread is not None and not response.get("videoDetails", {}).get("title"):
+                title_thread.join(timeout=2.0)
+                title_thread = None
             try:
-                html_resp, html_page = _fetch_html_player(video_id, cookies, proxy, timeout)
-                h_fmts, h_cl, h_title, h_live = _resolve_formats_from_response(
-                    html_resp,
-                    fetch_method="html",
-                    player_js=None,
-                    html=html_page,
+                formats, lengths, title, is_live = _resolve_formats_from_response(
+                    response,
+                    fetch_method=source,
+                    player_js=player_js,
+                    html=html,
                     cookies=cookies,
                     proxy=proxy,
                     timeout=timeout,
+                    prefetched_title=title_box[0],
                 )
-                h_res = find_best_stream(
-                    h_fmts, quality=quality, audio_only=audio_only, is_live=h_live, itag_content_length=h_cl
+                result = find_best_stream(
+                    formats, quality=quality, audio_only=audio_only, is_live=is_live, itag_content_length=lengths,
                 )
-                h_res.title = h_title or title
-                h_res.video_id = video_id
-                if h_res.url and verify_stream(h_res.url, cookies_file=cookies, proxy=proxy, timeout=timeout) > 0:
-                    all_formats = h_fmts
-                    itag_content_length = h_cl
-                    title = h_res.title
-                    result = h_res
-            except Exception:
-                pass
+            except (ValueError, RuntimeError) as exc:
+                last_error = exc
+                continue
+            if verify and not is_live:
+                checked_size = verify_stream(result.url, cookies_file=cookies, proxy=proxy, timeout=timeout)
+                if checked_size <= 0:
+                    verification_error = RuntimeError(
+                        f"Could not verify the YouTube stream for {video_id} (itag {result.itag})."
+                    )
+                    continue
+                result.size = result.size or checked_size
+            result.title = title
+            result.video_id = video_id
+            _FORMAT_CACHE[cache_key] = (formats, lengths, time.monotonic(), title, is_live)
+            return result
+    except (OSError, RuntimeError, ValueError) as exc:
+        last_error = exc
 
-    if any(f.get("url") for f in all_formats):
-        _FORMAT_CACHE[cache_key] = (all_formats, itag_content_length, time.time(), title)
-
-    return result
+    raise verification_error or last_error or RuntimeError("Failed to retrieve YouTube player response.")
 
 
 def list_formats(
@@ -327,29 +296,16 @@ def list_formats(
     cookies = find_cookies_path(cookies_file)
     all_formats: list[dict] = []
 
-    try:
-        resp, pjs = fetch_player_response_with_js(video_id, cookies_file=cookies, proxy=proxy, timeout=timeout)
-        sd = resp.get("streamingData", {})
-        innertube_fmts = sd.get("formats", []) + sd.get("adaptiveFormats", [])
-        if any(f.get("url") or f.get("signatureCipher") or f.get("cipher") for f in innertube_fmts):
-            all_formats = [dict(f) for f in innertube_fmts]
-            if pjs or has_cipher(all_formats) or has_n_parameter(all_formats):
-                solve_formats(all_formats, pjs)
-    except Exception:
-        pass
-
-    if not all_formats:
-        page_html = fetch_page(video_id, cookies_file=cookies, proxy=proxy, timeout=timeout)
-        pr = get_player_response(page_html)
-        sd = pr.get("streamingData", {})
-        raw_fmts = sd.get("formats", []) + sd.get("adaptiveFormats", [])
-        all_formats = [dict(f) for f in raw_fmts]
-        try:
-            all_formats = _process_formats_html(all_formats, page_html, cookies, proxy, timeout)
-        except Exception:
-            for fmt in all_formats:
-                if not fmt.get("url"):
-                    fmt["url"] = resolve_signature_format(fmt)
+    for source, response, player_js, html in _stream_candidates(video_id, cookies, proxy, timeout, "auto"):
+        data = response.get("streamingData", {})
+        formats = [dict(fmt) for fmt in data.get("formats", []) + data.get("adaptiveFormats", [])]
+        if source == "html":
+            _process_formats_html(formats, html or "", cookies, proxy, timeout)
+        elif player_js or has_cipher(formats) or has_n_parameter(formats):
+            solve_formats(formats, player_js)
+        if any(fmt.get("url") and (not audio_only or fmt.get("mimeType", "").startswith("audio/")) for fmt in formats):
+            all_formats = formats
+            break
 
     results = []
     for fmt in all_formats:
@@ -376,14 +332,16 @@ def list_formats(
             quality_label = f"{height}p" if height else fmt.get("qualityLabel", "")
 
         is_hdr = any(hdr in (codecs or "").lower() for hdr in ["hdr", "bt2020", "smpte2084"])
-        is_vo = fmt.get("audioCodec") == "none" or (ftype == "video" and not fmt.get("audioCodec"))
+        is_vo = is_video_only(fmt)
 
         results.append({
             "itag": itag,
             "quality": quality_label,
             "container": mime,
             "video_codec": codec_from_mime(codecs, "video") or fmt.get("video_codec") or fmt.get("videoCodec", ""),
-            "audio_codec": codec_from_mime(codecs, "audio") or fmt.get("audio_codec") or fmt.get("audioCodec", ""),
+            "audio_codec": "" if is_vo else (
+                codec_from_mime(codecs, "audio") or fmt.get("audio_codec") or fmt.get("audioCodec", "")
+            ),
             "mime_type": fmt.get("mimeType", ""),
             "size": size,
             "bitrate": bitrate,

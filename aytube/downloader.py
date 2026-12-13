@@ -5,10 +5,12 @@ aytube.downloader - Chunked Range downloads, range-resumption, ffmpeg muxing, an
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -16,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from .stream import StreamResult
-from .utils import build_opener, find_cookies_path, load_cookie_data, safe_filename, show_progress
+from .utils import _output_path, build_opener, safe_filename, show_progress
 
 _STREAM_HEADERS = {
     "User-Agent": (
@@ -35,6 +37,8 @@ _STREAM_HEADERS = {
 
 # Bounded HTTP Range size (2 MB) bypasses YouTube's un-ranged stream throttling
 _DEFAULT_RANGE_CHUNK = 2 * 1024 * 1024
+_CONTENT_RANGE = re.compile(r"bytes (\d+)-(\d+)/(\d+|\*)", re.IGNORECASE)
+_UNSATISFIED_RANGE = re.compile(r"bytes \*/(\d+)", re.IGNORECASE)
 
 
 def get_file_size(path: str) -> int:
@@ -42,12 +46,15 @@ def get_file_size(path: str) -> int:
     return os.path.getsize(path) if os.path.isfile(path) else 0
 
 
-def _build_stream_headers(cookies_file: str | None) -> dict[str, str]:
-    headers = dict(_STREAM_HEADERS)
-    cookie_hdr, _, _ = load_cookie_data(cookies_file)
-    if cookie_hdr:
-        headers["Cookie"] = cookie_hdr
-    return headers
+def _download_filename(result: StreamResult, audio_only: bool) -> str:
+    container = result.container or "mp4"
+    is_audio = audio_only or result.mime_type.startswith("audio/")
+    extension = "m4a" if is_audio and container == "mp4" else container
+    return f"{safe_filename(result.title or result.video_id)}.{extension}"
+
+
+def _download_output(result: StreamResult, output: str | None, audio_only: bool) -> str:
+    return _output_path(output, _download_filename(result, audio_only))
 
 
 def download(
@@ -55,7 +62,7 @@ def download(
     output: str | None = None,
     cookies_file: str | None = None,
     proxy: str | None = None,
-    quality: str = "best",
+    quality: str | int = "best",
     audio_only: bool = False,
     resume: bool = True,
     timeout: int = 60,
@@ -79,15 +86,13 @@ def download(
             proxy=proxy,
             quality=quality,
             audio_only=audio_only,
-            verify=False,
+            verify=True,
             timeout=timeout,
         )
         target_url = result.url
 
-    if not output:
-        name = safe_filename(result.title or result.video_id)
-        ext = "m4a" if audio_only else (result.container or "mp4")
-        output = f"{name}.{ext}"
+    audio_only = audio_only or result.mime_type.startswith("audio/")
+    output = _download_output(result, output, audio_only)
 
     # Check if this is a video-only format that needs audio muxing
     if not audio_only and not result.audio_codec and shutil.which("ffmpeg"):
@@ -130,29 +135,25 @@ def _download_ranged(
     quiet: bool,
 ) -> str:
     """Download using bounded HTTP Range chunks for full CDN throughput and resumability."""
-    cf = find_cookies_path(cookies_file)
-    opener = build_opener(cf, proxy)
-    base_headers = _build_stream_headers(cf)
-
-    existing_size = get_file_size(output) if resume_existing else 0
-    if known_size > 0 and existing_size >= known_size:
-        if not quiet:
-            print(f"  File is already complete: {output}")
-        return output
-
-    mode = "ab" if existing_size > 0 else "wb"
-    pos = existing_size
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be positive.")
+    opener = build_opener(cookies_file, proxy)
+    pos = get_file_size(output) if resume_existing else 0
+    mode = "ab" if pos else "wb"
     total_size = known_size
-    range_step = max(chunk_size, _DEFAULT_RANGE_CHUNK)
+    confirmed_size = None
+    retry_403_delays = (0.7, 0.8, 0.9, 1.0, 1.1)
 
     with open(output, mode) as fp:
         while True:
-            end = (pos + range_step - 1) if total_size <= 0 else min(pos + range_step - 1, total_size - 1)
-            headers = dict(base_headers)
+            start = pos
+            end = start + chunk_size - 1
+            if total_size > start:
+                end = min(end, total_size - 1)
+            headers = dict(_STREAM_HEADERS)
             headers["Range"] = f"bytes={pos}-{end}"
 
             resp = None
-            retry_403_delays = (0.7, 0.8, 0.9, 1.0, 1.1)
             for attempt in range(len(retry_403_delays) + 1):
                 try:
                     req = urllib.request.Request(url, headers=headers)
@@ -160,13 +161,23 @@ def _download_ranged(
                     break
                 except urllib.error.HTTPError as exc:
                     if exc.code == 416:
-                        if not quiet:
-                            print(f"\n  File is already complete: {output}")
-                        return output
+                        content_range = exc.headers.get("Content-Range", "") if exc.headers else ""
+                        unsatisfied = _UNSATISFIED_RANGE.fullmatch(content_range.strip())
+                        if (
+                            unsatisfied and 0 < pos == int(unsatisfied[1])
+                            and confirmed_size in (None, pos)
+                        ):
+                            exc.close()
+                            if not quiet:
+                                print(f"\n  File is already complete: {output}")
+                            return output
+                        raise
                     if exc.code == 403 and "googlevideo.com" in url and attempt < len(retry_403_delays):
+                        exc.close()
                         time.sleep(retry_403_delays[attempt])
                         continue
                     if exc.code in (500, 502, 503, 504) and attempt < 2:
+                        exc.close()
                         time.sleep(1.0 * (attempt + 1))
                         continue
                     raise
@@ -177,46 +188,74 @@ def _download_ranged(
                     raise
 
             assert resp is not None
-            try:
+            with resp:
                 status = resp.getcode()
-                cr = resp.headers.get("Content-Range", "")
-                if "/" in cr:
-                    try:
-                        total_size = int(cr.split("/")[-1])
-                    except ValueError:
-                        pass
-                elif total_size <= 0:
-                    cl = int(resp.headers.get("Content-Length", 0) or 0)
-                    if cl > 0 and status == 200:
-                        total_size = cl
+                length_header = resp.headers.get("Content-Length")
+                response_length = int(length_header) if length_header is not None else None
+                response_total = None
+                if status == 206:
+                    content_range = resp.headers.get("Content-Range", "")
+                    bounds = _CONTENT_RANGE.fullmatch(content_range.strip())
+                    if bounds is None:
+                        raise OSError("Partial response is missing a valid Content-Range.")
+                    range_start, range_end = int(bounds[1]), int(bounds[2])
+                    if range_start != start or not start <= range_end <= end:
+                        raise OSError("Server returned a different byte range than requested.")
+                    expected_length = range_end - start + 1
+                    if response_length is not None and response_length != expected_length:
+                        raise OSError("Partial response length does not match its byte range.")
+                    if bounds[3] != "*":
+                        response_total = int(bounds[3])
+                        if range_end >= response_total:
+                            raise OSError("Partial response extends beyond the reported file size.")
+                elif status == 200:
+                    response_total = response_length
+                    expected_length = response_length
+                    if expected_length is None and total_size > 0:
+                        expected_length = total_size
+                else:
+                    raise OSError(f"Unexpected HTTP {status} when downloading media.")
 
-                if status == 200 and pos > 0:
+                if response_total is not None:
+                    if confirmed_size is not None and confirmed_size != response_total:
+                        raise OSError("Media size changed during download.")
+                    confirmed_size = total_size = response_total
+
+                if status == 200 and start:
                     # Server ignored Range and replayed from byte 0
-                    to_skip = pos
+                    to_skip = start
                     while to_skip > 0:
                         discard = resp.read(min(65536, to_skip))
                         if not discard:
-                            break
+                            raise OSError("Full response ended before the resume position.")
                         to_skip -= len(discard)
+                    if expected_length is not None:
+                        expected_length -= start
 
-                bytes_this_req = 0
-                while True:
-                    buf = resp.read(65536)
+                remaining = expected_length
+                while remaining is None or remaining > 0:
+                    read_size = 65536 if remaining is None else min(65536, remaining)
+                    buf = resp.read(read_size)
                     if not buf:
                         break
                     fp.write(buf)
-                    bytes_this_req += len(buf)
                     pos += len(buf)
+                    if remaining is not None:
+                        remaining -= len(buf)
                     if not quiet:
                         show_progress(pos, total_size, title)
-            finally:
-                resp.close()
+
+                if remaining:
+                    raise OSError("Download ended before reaching the expected size.")
+                if remaining == 0 and response_length is None and resp.read(1):
+                    fp.truncate(start)
+                    raise OSError("Response body exceeded the expected length.")
 
             if status == 200:
+                if pos == 0:
+                    raise OSError("The server returned an empty download.")
                 break
-            if total_size > 0 and pos >= total_size:
-                break
-            if bytes_this_req == 0:
+            if confirmed_size is not None and pos == confirmed_size:
                 break
 
     if not quiet:
@@ -300,15 +339,26 @@ def _download_and_mux(
         proxy=proxy,
         audio_only=True,
         quality="high",
-        verify=False,
+        verify=True,
         timeout=timeout,
     )
 
-    tmp_dir = tempfile.mkdtemp(prefix="aytube_mux_")
-    v_tmp = os.path.join(tmp_dir, f"video.{result.container or 'mp4'}")
-    a_tmp = os.path.join(tmp_dir, f"audio.{audio_res.container or 'm4a'}")
+    suffix = os.path.splitext(output)[1]
+    container = suffix.lower()
+    audio_codec = audio_res.audio_codec.lower()
+    mp4_family = container in (".mp4", ".m4v", ".mov")
+    if container == ".webm" and not audio_codec.startswith(("opus", "vorbis")):
+        audio_encoder = "libopus"
+    elif mp4_family and not audio_codec.startswith(("mp4a", "aac")):
+        audio_encoder = "aac"
+    else:
+        audio_encoder = "copy"
 
-    try:
+    output_dir = os.path.dirname(os.path.abspath(output))
+    with tempfile.TemporaryDirectory(prefix=".aytube-mux-", dir=output_dir) as tmp_dir:
+        v_tmp = os.path.join(tmp_dir, f"video.{result.container or 'mp4'}")
+        a_tmp = os.path.join(tmp_dir, f"audio.{audio_res.container or 'm4a'}")
+        muxed = os.path.join(tmp_dir, f"muxed{suffix}")
         if not quiet:
             print(f"Downloading video ({result.quality})...")
         download_with_resume(result.url, v_tmp, cookies_file, proxy, timeout, title="Video", quiet=quiet)
@@ -321,51 +371,44 @@ def _download_and_mux(
             print(f"Muxing streams into {output}...")
 
         cmd = [
-            "ffmpeg", "-y", "-i", v_tmp, "-i", a_tmp,
-            "-c", "copy", "-movflags", "+faststart",
-            output,
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", v_tmp, "-i", a_tmp,
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", audio_encoder,
         ]
+        if mp4_family:
+            cmd.extend(["-movflags", "+faststart"])
+        cmd.append(muxed)
         proc = subprocess.run(cmd, capture_output=True, timeout=300)
         if proc.returncode != 0:
-            raise RuntimeError(f"ffmpeg muxing failed: {proc.stderr.decode(errors='replace')[:200]}")
-    finally:
-        for p in (v_tmp, a_tmp):
-            if os.path.isfile(p):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
-        try:
-            os.rmdir(tmp_dir)
-        except OSError:
-            pass
+            error = proc.stderr.decode(errors="replace").strip().splitlines()
+            raise RuntimeError(f"ffmpeg muxing failed: {' '.join(error[-3:])}")
+        os.replace(muxed, output)
 
     return output
 
 
 def batch_download(
     urls: list[str] | str,
-    quality: str | None = None,
+    quality: str | int | None = None,
     audio_only: bool = False,
     cookies_file: str | None = None,
     proxy: str | None = None,
     output_dir: str | None = None,
     concurrent: int = 1,
+    quiet: bool = False,
+    timeout: int = 60,
 ) -> list[tuple[str, bool, Any]]:
     """
     Download multiple YouTube videos sequentially or concurrently.
     """
-    url_list: list[str] = []
     if isinstance(urls, str):
         if os.path.isfile(urls):
-            with open(urls, "r", encoding="utf-8") as f:
-                url_list = [l.strip() for l in f if l.strip() and not l.startswith("#")]
-        elif "\n" in urls:
-            url_list = [l.strip() for l in urls.split("\n") if l.strip() and not l.startswith("#")]
+            with open(urls, "r", encoding="utf-8") as source:
+                entries = source.readlines()
         else:
-            url_list = [urls.strip()]
+            entries = urls.splitlines()
     else:
-        url_list = list(urls)
+        entries = urls
+    url_list = [url for entry in entries if (url := entry.strip()) and not url.startswith("#")]
 
     if not url_list:
         return []
@@ -374,26 +417,52 @@ def batch_download(
         os.makedirs(output_dir, exist_ok=True)
 
     results: list[tuple[str, bool, Any]] = []
+    output_lock = threading.Lock()
+    output_paths: dict[tuple[str, str], str] = {}
+    reserved_paths: dict[str, threading.Lock] = {}
 
     def download_one(target_url: str) -> tuple[str, bool, Any]:
         try:
             from .extractor import get_stream_url
-            r = get_stream_url(target_url, cookies_file=cookies_file, proxy=proxy, quality=quality or "best", audio_only=audio_only)
-            ext = "m4a" if audio_only else (r.container or "mp4")
-            dest = os.path.join(output_dir, f"{safe_filename(r.title or r.video_id)}.{ext}") if output_dir else None
-            path = download(r, output=dest, cookies_file=cookies_file, proxy=proxy, quality=quality or "best", audio_only=audio_only)
+
+            result = get_stream_url(
+                target_url, cookies_file=cookies_file, proxy=proxy, quality=quality,
+                audio_only=audio_only, timeout=timeout,
+            )
+            filename = _download_filename(result, audio_only)
+            base_path = os.path.join(output_dir, filename) if output_dir else filename
+            key = (result.video_id, base_path)
+            with output_lock:
+                dest = output_paths.get(key)
+                if dest is None:
+                    dest = base_path
+                    if dest in reserved_paths:
+                        stem, suffix = os.path.splitext(base_path)
+                        dest = f"{stem} [{result.video_id}]{suffix}"
+                        while dest in reserved_paths:
+                            stem, suffix = os.path.splitext(dest)
+                            dest = f"{stem}_copy{suffix}"
+                    output_paths[key] = dest
+                    reserved_paths[dest] = threading.Lock()
+                path_lock = reserved_paths[dest]
+            with path_lock:
+                path = download(
+                    result, output=dest, cookies_file=cookies_file, proxy=proxy,
+                    audio_only=audio_only, quiet=quiet, timeout=timeout,
+                )
             return (target_url, True, path)
         except Exception as e:
             return (target_url, False, str(e))
 
     if concurrent <= 1:
         for i, u in enumerate(url_list, 1):
-            print(f"\n[{i}/{len(url_list)}] Processing: {u}")
+            if not quiet:
+                print(f"\n[{i}/{len(url_list)}] Processing: {u}")
             res = download_one(u)
             results.append(res)
-            if res[1]:
+            if not quiet and res[1]:
                 print(f"  OK: {res[2]}")
-            else:
+            elif not quiet:
                 print(f"  FAILED: {res[2]}")
             if i < len(url_list):
                 time.sleep(2)
