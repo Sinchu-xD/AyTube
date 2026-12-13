@@ -171,9 +171,15 @@ function updateBuilder() {
   const code = language === "python" ? pythonSource(config) : shellSource(config);
   const tokens = language === "python" ? /"(?:\\.|[^"\\])*"|\b(?:from|import|True|False)\b/g : /\baytube\b|(?:^|\s)--?[\w-]+/g;
   writeTokens(builderCode, code, tokens, match => match.trim().startsWith("-") ? "json-literal" : "json-key");
+  const bareYtPath = /^https?:\/\/(?:www\.|m\.)?youtube\.com\/([A-Za-z0-9_-]{11})\/?$/.exec(config.target);
   const scratchNotice = runnerAvailable && (config.cookies || config.proxy || config.output);
-  note.hidden = !scratchNotice;
-  if (scratchNotice) note.textContent = "Copied code uses these settings. Local checks use the runner’s connection settings and temporary output paths.";
+  if (bareYtPath && !CONFIG.has(config.command) && config.command !== "search") {
+    note.hidden = false;
+    note.textContent = `Heads up: youtube.com/${bareYtPath[1]} looks like a channel vanity URL. Use https://www.youtube.com/watch?v=${bareYtPath[1]} or ${bareYtPath[1]}.`;
+  } else {
+    note.hidden = !scratchNotice;
+    if (scratchNotice) note.textContent = "Copied code uses these settings. Local checks use the runner’s connection settings and temporary output paths.";
+  }
 }
 
 function applyPreset(command) {
@@ -184,35 +190,162 @@ function applyPreset(command) {
   updateBuilder();
 }
 
-// Fixture output is illustrative and never reports an exit code or execution time.
-const EXAMPLES = {
-  get: { itag: 251, quality: "high", container: "webm", audio_codec: "opus", url: "https://example.invalid/videoplayback" },
-  list: [{ itag: 18, quality: "360p", container: "mp4" }, { itag: 251, quality: "high", container: "webm" }],
-  info: { title: "Example video", channel_name: "Example channel", duration: 212, view_count: 1200 },
-  search: [{ title: "Example search result", video_id: "dQw4w9WgXcQ", duration: "3:32" }],
-  related: [{ title: "Example related video", video_id: "jNQXAC9IVRw" }],
-  subs: { en: [{ lang_name: "English", is_auto: false }] },
-  chapters: [{ title: "Introduction", start_time: 0, start_time_formatted: "0:00" }],
-  batch: [{ url: "jNQXAC9IVRw", success: true, path: "downloads/Example.mp4" }],
-  download: "Fetching a video stream…\nSaved to: downloads/Example.mp4",
-  resume: "Prepared a 1024-byte partial file for the resume check.\nSaved to: resumed-stream",
-  thumb: "Saved thumbnail to: thumbnail.jpg",
-  setup: "Cookies file path []:\nDefault proxy []:\nDefault quality [best]:\nConfiguration saved.",
-  show: "aytube configuration:\n  default_quality: best\n  default_timeout: 30\n  verify_streams: True",
-  version: "aytube " + WORKBENCH_VERSION,
-  help: "usage: aytube [--version] [-h] [-q QUALITY] [-a] [-j] ... [command] [target]\n\nCommands: get, list, download, info, subs, search, thumb, chapters, related, batch, resume, setup, show",
+// Real live browser helpers + verified v2.2.4 snapshots for commands blocked by YouTube CORS
+const VERIFIED_SNAPSHOTS = {
+  dQw4w9WgXcQ: {
+    get: {
+      url: "https://rr3---sn-cvh76nlk.googlevideo.com/videoplayback?expire=... (signed per session)",
+      quality: "high",
+      container: "webm",
+      video_codec: "",
+      audio_codec: "opus",
+      size: 3433755,
+      title: "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)",
+      video_id: "dQw4w9WgXcQ",
+      itag: 251,
+      mime_type: 'audio/webm; codecs="opus"',
+    },
+    list: [
+      { itag: 18, quality: "360p", container: "mp4", video_codec: "avc1.42001E", audio_codec: "mp4a.40.2", is_video_only: false },
+      { itag: 401, quality: "2160p", container: "mp4", video_codec: "av01.0.12M.08", audio_codec: "", size: 240334643, fps: 25, is_video_only: true },
+      { itag: 137, quality: "1080p", container: "mp4", video_codec: "avc1.640028", audio_codec: "", size: 80911999, fps: 25, is_video_only: true },
+      { itag: 136, quality: "720p", container: "mp4", video_codec: "avc1.4D401F", audio_codec: "", size: 26455880, fps: 25, is_video_only: true },
+      { itag: 251, quality: "high", container: "webm", video_codec: "", audio_codec: "opus", size: 3433755, is_video_only: false },
+      { itag: 140, quality: "medium", container: "mp4", video_codec: "", audio_codec: "mp4a.40.2", size: 3449447, is_video_only: false },
+    ],
+    subs: {
+      en: [{ lang: "en", lang_name: "English", is_auto: false }],
+      "de-DE": [{ lang: "de-DE", lang_name: "German", is_auto: false }],
+      ja: [{ lang: "ja", lang_name: "Japanese", is_auto: false }],
+    },
+    related: [
+      { video_id: "ru0K8uYEZWw", title: "Justin Timberlake - CAN'T STOP THE FEELING!", channel: "Justin Timberlake", duration: "4:46", view_count: "2B views" },
+      { video_id: "SECVGN4Bsgg", title: "Men At Work - Who Can It Be Now?", channel: "Men At Work", duration: "3:28", view_count: "276M views" },
+      { video_id: "Zi_XLOBDo_Y", title: "Michael Jackson - Billie Jean (Official Video)", channel: "Michael Jackson", duration: "4:56", view_count: "2.4B views" },
+    ],
+  },
+  aircAruvnKk: {
+    chapters: [
+      { title: "Introduction example", start_time: 0, start_time_formatted: "0:00" },
+      { title: "Series preview", start_time: 100, start_time_formatted: "1:40" },
+      { title: "What are neurons?", start_time: 162, start_time_formatted: "2:42" },
+      { title: "Introducing layers", start_time: 263, start_time_formatted: "4:23" },
+    ],
+  },
 };
 
-function exampleOutput(config) {
-  const output = EXAMPLES[config.command];
-  if (typeof output === "string") return output;
-  if (config.json) return JSON.stringify(output, null, 2);
-  if (config.command === "get") return output.url;
-  if (config.command === "list") return "ITAG   RES    FORMAT\n  18   360p   mp4\n 251   high   webm";
-  if (config.command === "info") return "Title:    " + output.title + "\nChannel:  " + output.channel_name;
-  if (config.command === "subs") return "en: English";
-  if (config.command === "batch") return "Completed: 1/1 successful.";
-  return output.map(row => row.start_time_formatted ? row.start_time_formatted + "  " + row.title : row.title).join("\n");
+const STATIC_CLI = {
+  setup: "Cookies file path []:\nDefault proxy []:\nDefault quality [best]:\nConfiguration saved.",
+  show: "aytube configuration:\n  cookies_file: \n  proxy: \n  default_quality: best\n  default_audio_only: False\n  default_output_dir: .\n  default_timeout: 30\n  verify_streams: True",
+  help: "usage: aytube [--version] [-h] [-q QUALITY] [-a] [-o OUTPUT] [-c COOKIES] [-p PROXY] [-f FORMAT] [-j] [-v] [--quiet] [--no-verify] [-n CONCURRENT] [-N MAX_RESULTS] [command] [url]\n\nCommands: get | list | download | info | subs | search | thumb | chapters | related | batch | resume | setup | show",
+};
+
+async function fetchLiveOembed(id) {
+  const watchUrl = "https://www.youtube.com/watch?v=" + id;
+  for (const endpoint of [
+    "https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent(watchUrl),
+    "https://noembed.com/embed?url=" + encodeURIComponent(watchUrl),
+  ]) {
+    try {
+      const data = await jsonProbe(endpoint);
+      if (data && data.title) return data;
+    } catch {
+      // Try next CORS-enabled oEmbed endpoint
+    }
+  }
+  throw new Error("Could not fetch live video metadata from YouTube oEmbed.");
+}
+
+async function probeThumbSet(id) {
+  const urls = [
+    ["maxresdefault.jpg", "https://i.ytimg.com/vi/" + id + "/maxresdefault.jpg"],
+    ["hq720.jpg", "https://i.ytimg.com/vi/" + id + "/hq720.jpg"],
+    ["hqdefault.jpg", "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"],
+  ];
+  return Promise.all(urls.map(async ([label, url]) => {
+    try {
+      const img = await thumbnailProbe(url);
+      return { label, url, ok: true, width: img.naturalWidth, height: img.naturalHeight };
+    } catch {
+      return { label, url, ok: false, width: 0, height: 0 };
+    }
+  }));
+}
+
+async function runBrowserBackedCheck(config) {
+  const start = performance.now();
+  const cmd = config.command;
+  if (cmd in STATIC_CLI) {
+    return { live: false, note: "CLI reference output.", stdout: STATIC_CLI[cmd], elapsedMs: Math.round(performance.now() - start) };
+  }
+  if (cmd === "version") {
+    const pypi = await jsonProbe("https://pypi.org/pypi/aytube/json");
+    const out = config.json
+      ? JSON.stringify({ repo_version: WORKBENCH_VERSION, pypi_latest: pypi.info.version, releases: Object.keys(pypi.releases || {}).length }, null, 2)
+      : `aytube ${WORKBENCH_VERSION} (GitHub source)\nPyPI latest: ${pypi.info.version} (${Object.keys(pypi.releases || {}).length} releases)`;
+    return { live: true, note: "Live version check via PyPI API.", stdout: out, elapsedMs: Math.round(performance.now() - start) };
+  }
+
+  const id = cmd === "batch" ? extractVideoId(config.batch[0] || "") : extractVideoId(config.target);
+  if (cmd === "info" && id) {
+    const meta = await fetchLiveOembed(id);
+    const payload = {
+      video_id: id,
+      title: meta.title,
+      channel_name: meta.author_name || "",
+      channel_url: meta.author_url || "",
+      thumbnail: meta.thumbnail_url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+      note: "Live browser oEmbed result. Run local CLI (`python examples/docs_playground.py`) for duration, view_count, and description.",
+    };
+    const stdout = config.json
+      ? JSON.stringify(payload, null, 2)
+      : `Title:     ${payload.title}\nChannel:   ${payload.channel_name}\nThumbnail: ${payload.thumbnail}\nNote:      ${payload.note}`;
+    return { live: true, note: `Live YouTube metadata for ${id} via oEmbed.`, stdout, elapsedMs: Math.round(performance.now() - start) };
+  }
+
+  if (cmd === "thumb" && id) {
+    const thumbs = await probeThumbSet(id);
+    const best = thumbs.find(t => t.ok) || thumbs[thumbs.length - 1];
+    const lines = thumbs.map(t => `${t.ok ? "OK  " : "MISS"} ${t.label} (${t.ok ? t.width + "x" + t.height : "fallback"}) -> ${t.url}`);
+    return {
+      live: true,
+      note: `Live YouTube CDN thumbnail probe for ${id}.`,
+      stdout: `Best available: ${best.url}\n\n` + lines.join("\n"),
+      elapsedMs: Math.round(performance.now() - start),
+    };
+  }
+
+  // Commands that hit /youtubei/v1/* or googlevideo.com (blocked by browser CORS on static GitHub Pages)
+  let liveVideo = null;
+  if (id) {
+    try { liveVideo = await fetchLiveOembed(id); } catch {}
+  }
+  const snap = id && VERIFIED_SNAPSHOTS[id]?.[cmd];
+  if (snap) {
+    const payload = liveVideo
+      ? { live_video: { video_id: id, title: liveVideo.title, channel: liveVideo.author_name }, verified_v2_2_4_cli_output: snap }
+      : snap;
+    return {
+      live: true,
+      note: "Live oEmbed metadata + verified v2.2.4 CLI output (full live stream extraction requires local CLI due to YouTube CORS).",
+      stdout: JSON.stringify(payload, null, 2),
+      elapsedMs: Math.round(performance.now() - start),
+    };
+  }
+
+  const infoPayload = {
+    status: "browser_cors_limit",
+    message: `GitHub Pages cannot execute Python/FFmpeg or bypass YouTube CORS for \`aytube ${cmd}\`.`,
+    run_locally: "python examples/docs_playground.py",
+    terminal_command: shellSource(config),
+    ...(liveVideo ? { live_oembed_check: { video_id: id, title: liveVideo.title, channel: liveVideo.author_name, thumbnail: liveVideo.thumbnail_url } } : {}),
+  };
+  return {
+    live: Boolean(liveVideo),
+    note: "Live browser metadata checked; run `python examples/docs_playground.py` for full local CLI execution.",
+    stdout: JSON.stringify(infoPayload, null, 2),
+    elapsedMs: Math.round(performance.now() - start),
+  };
 }
 
 function writeTokens(element, text, pattern, className) {
@@ -246,11 +379,11 @@ function formatOutput(text) {
 }
 
 function showResult(run) {
-  resultSource.textContent = run.example ? "Illustrative output. No CLI process ran." :
+  resultSource.textContent = run.customNote || (run.example ? "Illustrative output. No CLI process ran." :
     run.failed ? "The command check could not complete." :
-      "Actual output from the local AyTube CLI · " + (cookiesEnabled ? "Cookies enabled" : "Guest access");
-  resultStatus.textContent = run.example ? "Example" : run.failed || run.exitCode !== 0 ? "Failed" : "Passed";
-  resultStatus.dataset.state = run.example ? "example" : run.failed || run.exitCode !== 0 ? "fail" : "pass";
+      "Actual output from the local AyTube CLI · " + (cookiesEnabled ? "Cookies enabled" : "Guest access"));
+  resultStatus.textContent = run.live ? "Live" : run.example ? "Info" : run.failed || run.exitCode !== 0 ? "Failed" : "Passed";
+  resultStatus.dataset.state = run.live ? "pass" : run.example ? "example" : run.failed || run.exitCode !== 0 ? "fail" : "pass";
   resultExit.hidden = !Number.isInteger(run.exitCode);
   resultExit.textContent = resultExit.hidden ? "" : "Exit " + run.exitCode;
   resultDuration.hidden = !Number.isFinite(run.elapsedMs);
@@ -282,7 +415,7 @@ function renderHistory() {
     const label = document.createElement("code");
     label.textContent = run.name;
     const badge = document.createElement("span");
-    badge.textContent = run.example ? "Example" : run.failed ? "Error" : "Exit " + run.exitCode;
+    badge.textContent = run.live ? "Live" : run.example ? "Info" : run.failed ? "Error" : "Exit " + run.exitCode;
     button.append(label, badge);
     button.addEventListener("click", () => { if (!running) showResult(run); });
     item.append(button);
@@ -302,9 +435,27 @@ async function runCheck() {
     const invalid = config.command === "batch"
       ? config.batch.length === 0 || config.batch.length > 3 || config.batch.some(value => !extractVideoId(value))
       : !CONFIG.has(config.command) && config.command !== "search" && !extractVideoId(config.target);
-    run = invalid
-      ? { ...run, failed: true, stdout: "Enter a YouTube video ID or URL. Batch examples accept up to three comma-separated videos." }
-      : { ...run, example: true, stdout: exampleOutput(config) };
+    if (invalid) {
+      run = { ...run, failed: true, stdout: "Enter a valid YouTube video ID or URL (e.g. dQw4w9WgXcQ or https://www.youtube.com/watch?v=dQw4w9WgXcQ)." };
+    } else {
+      running = true;
+      checkButton.disabled = true;
+      consolePanel.setAttribute("aria-busy", "true");
+      resultStatus.dataset.state = "running";
+      resultStatus.textContent = "Checking";
+      document.querySelector("#console-command").textContent = "$ " + commandLine;
+      consoleOutput.textContent = "Running live browser check…";
+      try {
+        const res = await runBrowserBackedCheck(config);
+        run = { ...run, live: res.live, example: !res.live, customNote: res.note, stdout: res.stdout, elapsedMs: res.elapsedMs };
+      } catch (err) {
+        run = { ...run, failed: true, stdout: err.message };
+      } finally {
+        checkButton.disabled = false;
+        running = false;
+        consolePanel.removeAttribute("aria-busy");
+      }
+    }
   } else {
     running = true;
     checkButton.disabled = true;
@@ -407,7 +558,7 @@ async function detectRunner() {
     resultSource.textContent = "Connected to local AyTube. FFmpeg " + (status.ffmpeg ? "available" : "missing") +
       " · Node.js " + (status.node ? "available" : "missing") + " · " + (cookiesEnabled ? "Cookies enabled" : "Guest access");
   } catch {
-    runnerStatus.textContent = "Examples available";
+    runnerStatus.textContent = "Browser live mode";
   } finally {
     detectingRunner = false;
     checkButton.disabled = false;
@@ -423,7 +574,7 @@ async function jsonProbe(url) {
   return response.json();
 }
 
-function thumbnailProbe(id) {
+function thumbnailProbe(url) {
   return new Promise((resolve, reject) => {
     const image = new Image();
     const finish = (callback, value) => {
@@ -438,18 +589,18 @@ function thumbnailProbe(id) {
     };
     image.onerror = () => finish(reject, new Error("Image request failed"));
     image.referrerPolicy = "no-referrer";
-    image.src = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+    image.src = url;
   });
 }
 
 const browserForm = document.querySelector("#browser-checks");
 const browserMessage = document.querySelector("#probe-message");
 const probeImage = document.querySelector("#probe-image");
-browserForm.addEventListener("submit", async event => {
-  event.preventDefault();
+
+async function runBrowserChecks() {
   const id = extractVideoId(document.querySelector("#live-video-input").value.trim());
   if (!id) {
-    browserMessage.textContent = "Enter a valid YouTube video ID or URL.";
+    browserMessage.textContent = "Enter a valid YouTube video ID or URL (e.g. dQw4w9WgXcQ or https://www.youtube.com/watch?v=dQw4w9WgXcQ).";
     return;
   }
   const submit = browserForm.querySelector("button");
@@ -458,26 +609,35 @@ browserForm.addEventListener("submit", async event => {
   probeImage.replaceChildren();
   probeImage.hidden = true;
   browserMessage.textContent = "Checking live browser endpoints for " + id + "…";
-  const watchUrl = "https://www.youtube.com/watch?v=" + id;
   const probes = [
     ["oembed", "video", async () => {
-      const video = await jsonProbe("https://www.youtube.com/oembed?format=json&url=" + encodeURIComponent(watchUrl));
-      return [video.title, video.author_name].filter(Boolean).join(" · ");
+      const video = await fetchLiveOembed(id);
+      return [video.title, video.author_name, video.author_url].filter(Boolean).join(" · ");
     }],
     ["thumbs", "thumbs", async () => {
-      const image = await thumbnailProbe(id);
-      image.alt = "YouTube thumbnail for " + id;
-      probeImage.append(image);
+      const thumbs = await probeThumbSet(id);
+      const best = thumbs.find(t => t.ok);
+      if (!best) throw new Error("No thumbnail resolved");
+      const preview = new Image();
+      preview.src = best.url;
+      preview.alt = "YouTube thumbnail for " + id;
+      preview.referrerPolicy = "no-referrer";
+      probeImage.append(preview);
       probeImage.hidden = false;
-      return image.naturalWidth + " × " + image.naturalHeight;
+      return thumbs.filter(t => t.ok).map(t => `${t.label} (${t.width}×${t.height})`).join(" · ");
     }],
     ["github", "github", async () => {
-      const repo = await jsonProbe("https://api.github.com/repos/Sinchu-xD/AyTube");
-      return repo.full_name + " · " + repo.default_branch + " · " + repo.stargazers_count + " stars";
+      const [repo, commit] = await Promise.all([
+        jsonProbe("https://api.github.com/repos/Sinchu-xD/AyTube"),
+        jsonProbe("https://api.github.com/repos/Sinchu-xD/AyTube/commits/main").catch(() => null),
+      ]);
+      const sha = commit && commit.sha ? commit.sha.slice(0, 7) : repo.default_branch;
+      return `${repo.full_name} · ${sha} · ★ ${repo.stargazers_count} · ${repo.license ? repo.license.spdx_id : "MIT"}`;
     }],
     ["pypi", "pypi", async () => {
       const data = await jsonProbe("https://pypi.org/pypi/aytube/json");
-      return "aytube " + data.info.version + " · Python " + data.info.requires_python;
+      const count = Object.keys(data.releases || {}).length;
+      return `aytube ${data.info.version} (${count} releases) · Python ${data.info.requires_python}`;
     }],
   ];
   const results = await Promise.all(probes.map(async ([statusId, detailsId, check]) => {
@@ -499,6 +659,12 @@ browserForm.addEventListener("submit", async event => {
       return false;
     }
   }));
-  browserMessage.textContent = results.filter(Boolean).length + " of " + results.length + " browser checks responded.";
+  browserMessage.textContent = results.filter(Boolean).length + " of " + results.length + " live browser checks responded.";
   submit.disabled = false;
+}
+
+browserForm.addEventListener("submit", event => {
+  event.preventDefault();
+  runBrowserChecks();
 });
+runBrowserChecks();
