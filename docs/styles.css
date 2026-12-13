@@ -190,7 +190,7 @@ kbd { padding: 1px 4px; border: 1px solid var(--line); background: var(--code); 
 .eyebrow { display: flex; align-items: center; gap: 8px; margin: 0 0 7px; color: var(--cyan); font: 650 11px/1.5 var(--mono); letter-spacing: .09em; text-transform: uppercase; }
 .hero .eyebrow { color: #a0eaf8; }
 .hero-signal { width: 7px; height: 7px; border-radius: 50%; background: #72ebf4; box-shadow: 0 0 12px #72ebf4; }
-h1 { margin: 12px 0 14px; font-size: clamp(37px, 4.7vw, 71px); font-weight: 780; line-height: 1.02; letter-spacing: -.075em; }
+h1 { margin: 12px 0 14px; font-size: clamp(37px, 4.2vw, 65px); font-weight: 780; line-height: 1.02; letter-spacing: -.075em; }
 .hero-accent { color: #b6a4ff; background: linear-gradient(95deg, #95effc, #d1a5ff 76%, #ffa7dc); background-clip: text; -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
 .hero-description { max-width: 47ch; font-size: 15px; color: #c4cbe4; }
 .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 20px; }
@@ -392,5 +392,5 @@ dialog::backdrop { background: #070914aa; backdrop-filter: blur(5px); }
   .workbench-head, .source-toolbar { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

@@ -31,7 +31,8 @@ TRANSFER_COMMANDS = {"download", "resume", "batch"}
 QUALITIES = {"best", "2160p", "1440p", "1080p", "720p", "480p", "360p", "high", "medium", "low"}
 RUN_LOCK = Lock()
 MAX_REQUEST = 4096
-MAX_OUTPUT = 64000
+MAX_STDOUT_BYTES = 1024 * 1024
+MAX_STDERR_BYTES = 64 * 1024
 
 # The child uses the same CLI entry point as the installed command. It only
 # reads configuration and writes files inside the scratch directory.
@@ -42,6 +43,7 @@ from pathlib import Path
 from urllib.request import Request
 
 checkout = sys.argv.pop(1)
+cookie_path = sys.argv.pop(1)
 sys.path.insert(0, checkout)
 from aytube import get_stream_url, utils
 from aytube.__main__ import build_parser, main
@@ -51,11 +53,17 @@ scratch = Path.cwd()
 utils.CONFIG_DIR = str(scratch / "config")
 utils.CONFIG_FILE = str(scratch / "config" / "config.json")
 utils.save_config({"default_timeout": 12})
-cookies = scratch / "guest-cookies.txt"
-cookies.write_text("# Netscape HTTP Cookie File\\n", encoding="utf-8")
+cookies = scratch / "runner-cookies.txt"
+try:
+    cookie_data = Path(cookie_path).read_bytes() if cookie_path else b"# Netscape HTTP Cookie File\\n"
+    if not cookie_data.strip():
+        sys.exit("Error: The runner cookie file is empty.")
+    cookies.write_bytes(cookie_data)
+except OSError:
+    sys.exit("Error: Could not read or prepare the runner cookie file.")
 os.environ["AYTUBE_COOKIES_FILE"] = str(cookies)
 
-if sys.argv[1] == "resume":
+def seed_partial_download():
     args = build_parser().parse_args()
     stream = get_stream_url(
         args.url, quality=args.format if args.format is not None else args.quality,
@@ -68,6 +76,14 @@ if sys.argv[1] == "resume":
         raise RuntimeError("The selected stream did not return bytes to resume.")
     Path(args.output).write_bytes(prefix)
     print(f"Prepared a {len(prefix)}-byte partial file for the resume check.", flush=True)
+
+if sys.argv[1] == "resume":
+    try:
+        seed_partial_download()
+    except (OSError, RuntimeError, ValueError) as error:
+        if "--verbose" in sys.argv:
+            raise
+        sys.exit(f"Error: {error}")
 
 main()
 """
@@ -169,14 +185,14 @@ def build_args(payload: dict, scratch: Path) -> list[str]:
     return args
 
 
-def read_output(path: Path) -> str:
+def read_output(path: Path, limit: int) -> str:
     with path.open("rb") as stream:
-        content = stream.read(MAX_OUTPUT + 1)
-    output = content[:MAX_OUTPUT].decode("utf-8", errors="replace")
-    return output if len(content) <= MAX_OUTPUT else output + "\n[Output clipped after 64 KB.]"
+        content = stream.read(limit + 1)
+    output = content[:limit].decode("utf-8", errors="replace")
+    return output if len(content) <= limit else output + f"\n[Output clipped after {limit:,} bytes.]"
 
 
-def run_command(payload: dict) -> dict:
+def run_command(payload: dict, cookies_file: Path | None = None) -> dict:
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="aytube-docs-") as folder:
         scratch = Path(folder)
@@ -187,7 +203,7 @@ def run_command(payload: dict) -> dict:
         with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
             try:
                 result = subprocess.run(
-                    [sys.executable, "-c", CHILD, str(ROOT), *args],
+                    [sys.executable, "-c", CHILD, str(ROOT), str(cookies_file or ""), *args],
                     cwd=scratch, input=b"\n\n\n", stdout=stdout, stderr=stderr,
                     timeout=timeout, check=False,
                 )
@@ -204,8 +220,8 @@ def run_command(payload: dict) -> dict:
         return {
             "source": "local-cli",
             "argv": ["aytube", *args],
-            "stdout": read_output(stdout_path),
-            "stderr": read_output(stderr_path) + timeout_message,
+            "stdout": read_output(stdout_path, MAX_STDOUT_BYTES),
+            "stderr": read_output(stderr_path, MAX_STDERR_BYTES) + timeout_message,
             "exitCode": returncode,
             "elapsedMs": round((time.monotonic() - start) * 1000),
             "files": output_files,
@@ -213,6 +229,10 @@ def run_command(payload: dict) -> dict:
 
 
 class PlaygroundHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, cookies_file: Path | None = None, **kwargs):
+        self.cookies_file = cookies_file
+        super().__init__(*args, **kwargs)
+
     def local_request(self) -> bool:
         return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
 
@@ -234,6 +254,7 @@ class PlaygroundHandler(SimpleHTTPRequestHandler):
                 "source": "local-cli", "version": __version__,
                 "node": shutil.which("node") is not None,
                 "ffmpeg": shutil.which("ffmpeg") is not None,
+                "cookiesEnabled": self.cookies_file is not None,
             })
         else:
             super().do_GET()
@@ -268,7 +289,7 @@ class PlaygroundHandler(SimpleHTTPRequestHandler):
             self.json_response({"error": "A command is running. Wait for it to finish."}, HTTPStatus.CONFLICT)
             return
         try:
-            answer = run_command(payload)
+            answer = run_command(payload, self.cookies_file)
         except ValueError as error:
             self.json_response({"error": str(error)}, HTTPStatus.BAD_REQUEST)
             return
@@ -283,10 +304,14 @@ class PlaygroundHandler(SimpleHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--cookies", type=Path, metavar="FILE", help="Use a local Netscape cookie file for CLI checks")
     options = parser.parse_args()
     if not 0 <= options.port <= 65535:
         parser.error("--port must be between 0 and 65535")
-    handler = partial(PlaygroundHandler, directory=ROOT / "docs")
+    cookies_file = options.cookies.expanduser().resolve() if options.cookies else None
+    if cookies_file and not cookies_file.is_file():
+        parser.error("--cookies requires an existing Netscape cookie file")
+    handler = partial(PlaygroundHandler, directory=ROOT / "docs", cookies_file=cookies_file)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", options.port), handler)
     except OSError as error:

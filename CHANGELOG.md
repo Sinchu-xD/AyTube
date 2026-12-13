@@ -7,7 +7,7 @@ All notable changes to `aytube` are documented here.
 ### Added
 
 - Redesigned the docs around an RGB developer console with command presets, a Shell and Python builder, per-command checks, and run history.
-- Added an opt-in local playground runner with real CLI output, status, timing, and temporary file sizes. GitHub Pages supports interactive examples and browser service checks.
+- Added an opt-in local playground runner with real CLI output, status, timing, temporary file sizes, and optional cookie-file access. GitHub Pages supports interactive examples and browser service checks.
 
 ## [2.2.4] - 2026-12-13
 

@@ -206,6 +206,11 @@ function openSearch() {
 
 searchButton.hidden = false;
 searchButton.addEventListener("click", openSearch);
+searchDialog.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  searchDialog.close();
+});
 searchInput.addEventListener("input", displaySearchResults);
 searchInput.addEventListener("keydown", event => {
   const first = searchResults.querySelector("a");

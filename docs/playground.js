@@ -39,6 +39,7 @@ const WORKBENCH_VERSION = document.querySelector(".version-pill").textContent.tr
 const runs = [];
 let runnerAvailable = false;
 let detectingRunner = false;
+let cookiesEnabled = false;
 let language = "shell";
 let running = false;
 
@@ -172,15 +173,13 @@ function updateBuilder() {
   writeTokens(builderCode, code, tokens, match => match.trim().startsWith("-") ? "json-literal" : "json-key");
   const scratchNotice = runnerAvailable && (config.cookies || config.proxy || config.output);
   note.hidden = !scratchNotice;
-  if (scratchNotice) note.textContent = "Copied code uses these settings. Local checks use guest access and temporary output paths.";
+  if (scratchNotice) note.textContent = "Copied code uses these settings. Local checks use the runner’s connection settings and temporary output paths.";
 }
 
 function applyPreset(command) {
   editor.reset();
   fields.cmd.value = command;
-  fields.target.value = command === "search" ? "lofi hip hop" :
-    command === "batch" ? "jNQXAC9IVRw, aqz-KE-bpKQ" :
-    TRANSFERS.has(command) ? "jNQXAC9IVRw" : DEFAULT_VIDEO;
+  fields.target.value = command === "search" ? "lofi hip hop" : DEFAULT_VIDEO;
   if (command === "get") fields.itag.value = "251";
   updateBuilder();
 }
@@ -231,6 +230,10 @@ function writeTokens(element, text, pattern, className) {
 }
 
 function formatOutput(text) {
+  if (text.length > 50000) {
+    consoleOutput.textContent = text;
+    return;
+  }
   try {
     JSON.parse(text);
   } catch {
@@ -244,7 +247,8 @@ function formatOutput(text) {
 
 function showResult(run) {
   resultSource.textContent = run.example ? "Illustrative output. No CLI process ran." :
-    run.failed ? "The command check could not complete." : "Actual output from the local AyTube CLI.";
+    run.failed ? "The command check could not complete." :
+      "Actual output from the local AyTube CLI · " + (cookiesEnabled ? "Cookies enabled" : "Guest access");
   resultStatus.textContent = run.example ? "Example" : run.failed || run.exitCode !== 0 ? "Failed" : "Passed";
   resultStatus.dataset.state = run.example ? "example" : run.failed || run.exitCode !== 0 ? "fail" : "pass";
   resultExit.hidden = !Number.isInteger(run.exitCode);
@@ -339,7 +343,7 @@ for (const event of ["input", "change"]) {
     if (eventInfo.target === fields.cmd) {
       const command = fields.cmd.value;
       if (command === "search") fields.target.value = "lofi hip hop";
-      else if (command === "batch") fields.target.value = "jNQXAC9IVRw, aqz-KE-bpKQ";
+      else if (command === "batch") fields.target.value = DEFAULT_VIDEO;
       else if (fields.target.value === "lofi hip hop" || fields.target.value.includes(",")) fields.target.value = DEFAULT_VIDEO;
     }
     updateBuilder();
@@ -396,11 +400,12 @@ async function detectRunner() {
     const status = await response.json();
     if (status.source !== "local-cli") throw new Error();
     runnerAvailable = true;
+    cookiesEnabled = status.cookiesEnabled === true;
     runnerStatus.dataset.state = "live";
     runnerStatus.textContent = "Local CLI · " + status.version;
     document.querySelector("#open-local-playground").href = location.origin + "/#playground";
     resultSource.textContent = "Connected to local AyTube. FFmpeg " + (status.ffmpeg ? "available" : "missing") +
-      " · Node.js " + (status.node ? "available" : "missing") + ".";
+      " · Node.js " + (status.node ? "available" : "missing") + " · " + (cookiesEnabled ? "Cookies enabled" : "Guest access");
   } catch {
     runnerStatus.textContent = "Examples available";
   } finally {

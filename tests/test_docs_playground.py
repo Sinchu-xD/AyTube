@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from aytube import __version__
 from aytube.__main__ import build_parser
-from examples.docs_playground import PlaygroundHandler, build_args, run_command
+from examples.docs_playground import MAX_STDOUT_BYTES, PlaygroundHandler, build_args, read_output, run_command
 
 
 class PlaygroundCommands(unittest.TestCase):
@@ -66,6 +66,24 @@ class PlaygroundCommands(unittest.TestCase):
                 self.assertIn(expected, result["stdout"])
                 self.assertGreater(result["elapsedMs"], 0)
                 self.assertEqual(result["files"], [])
+
+    def test_runner_cookie_path_is_local_and_absent_from_results(self):
+        cookie_path = self.scratch / "test-cookies.txt"
+        cookie_path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+        result = run_command({"command": "version"}, cookies_file=cookie_path)
+        self.assertEqual(result["exitCode"], 0)
+        self.assertNotIn(str(cookie_path), json.dumps(result))
+        cookie_path.unlink()
+        result = run_command({"command": "version"}, cookies_file=cookie_path)
+        self.assertEqual(result["exitCode"], 1)
+        self.assertNotIn(str(cookie_path), result["stderr"])
+
+    def test_large_format_json_retains_its_full_output(self):
+        output = self.scratch / "stdout.txt"
+        formats = [{"itag": itag, "url": "https://example.invalid/" + "x" * 2048} for itag in range(50)]
+        output.write_text(json.dumps(formats), encoding="utf-8")
+        self.assertGreater(output.stat().st_size, 64 * 1024)
+        self.assertEqual(json.loads(read_output(output, MAX_STDOUT_BYTES)), formats)
 
 
 class MemoryRequest:

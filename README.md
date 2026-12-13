@@ -145,7 +145,7 @@ The docs include every CLI command and option, copyable Shell and Python example
 python examples/docs_playground.py
 ```
 
-From the checkout, run the command above and open `http://127.0.0.1:8765/#playground`. Network-dependent commands need YouTube access. The local checks use guest access and temporary files. Copy the generated command to use your own cookies, proxy, or output path.
+From the checkout, run the command above and open `http://127.0.0.1:8765/#playground`. Network-dependent commands need YouTube access. The local checks use temporary files. For videos that require sign-in, start the runner with `--cookies /path/to/cookies.txt` to use a local Netscape cookie file. Copy the generated command to use a custom proxy or output path.
 
 The static site lives in [`docs/`](https://github.com/Sinchu-xD/AyTube/tree/main/docs) and has no build step. On GitHub, the Pages publishing source is **Deploy from a branch**, **main**, **/docs**. [GitHub Pages publishing settings](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 

@@ -208,8 +208,10 @@
         </div>
         <details id="local-runner" class="runner-instructions glass-card">
           <summary>Run AyTube live from your checkout</summary>
-          <p>Run this in the AyTube checkout, then open the local playground. It runs the CLI on your machine using guest access and temporary files for downloads and configuration.</p>
+          <p>Run this in the AyTube checkout, then open the local playground. Checks use guest access by default and save downloads and configuration in temporary files.</p>
           <div class="snippet"><pre><code>python examples/docs_playground.py</code></pre></div>
+          <p>If YouTube asks you to sign in, restart the runner with a local Netscape cookie file. The browser sees command output and connection status.</p>
+          <div class="snippet"><pre><code>python examples/docs_playground.py --cookies "/path/to/cookies.txt"</code></pre></div>
           <a class="text-link" id="open-local-playground" href="http://127.0.0.1:8765/#playground">Open local playground <span aria-hidden="true">↗</span></a>
         </details>
       </section>
