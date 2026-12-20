@@ -46,13 +46,13 @@ let running = false;
 function extractVideoId(text) {
   if (VIDEO_ID.test(text)) return text;
   try {
-    const url = new URL(text);
+    const url = new URL(text.includes("://") ? text : "https://" + text.replace(/^\/\//, ""));
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
     const path = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
     let id;
-    if (url.hostname === "youtu.be" && path.length === 1) {
+    if (["youtu.be", "www.youtu.be"].includes(url.hostname) && path.length === 1) {
       id = path[0];
-    } else if (["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(url.hostname)) {
+    } else if (["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"].includes(url.hostname)) {
       if (path[0] === "watch" && path.length === 1) id = url.searchParams.get("v");
       else if (["shorts", "embed", "live", "v"].includes(path[0]) && path.length === 2) id = path[1];
     }
@@ -276,14 +276,14 @@ async function runBrowserBackedCheck(config) {
   const start = performance.now();
   const cmd = config.command;
   if (cmd in STATIC_CLI) {
-    return { live: false, note: "CLI reference output.", stdout: STATIC_CLI[cmd], elapsedMs: Math.round(performance.now() - start) };
+    return { source: "saved-example", note: "Saved CLI reference output.", stdout: STATIC_CLI[cmd], elapsedMs: Math.round(performance.now() - start) };
   }
   if (cmd === "version") {
     const pypi = await jsonProbe("https://pypi.org/pypi/aytube/json");
     const out = config.json
       ? JSON.stringify({ repo_version: WORKBENCH_VERSION, pypi_latest: pypi.info.version, releases: Object.keys(pypi.releases || {}).length }, null, 2)
       : `aytube ${WORKBENCH_VERSION} (GitHub source)\nPyPI latest: ${pypi.info.version} (${Object.keys(pypi.releases || {}).length} releases)`;
-    return { live: true, note: "Live version check via PyPI API.", stdout: out, elapsedMs: Math.round(performance.now() - start) };
+    return { source: "browser-check", note: "Live version check via PyPI API.", stdout: out, elapsedMs: Math.round(performance.now() - start) };
   }
 
   const id = cmd === "batch" ? extractVideoId(config.batch[0] || "") : extractVideoId(config.target);
@@ -300,17 +300,17 @@ async function runBrowserBackedCheck(config) {
     const stdout = config.json
       ? JSON.stringify(payload, null, 2)
       : `Title:     ${payload.title}\nChannel:   ${payload.channel_name}\nThumbnail: ${payload.thumbnail}\nNote:      ${payload.note}`;
-    return { live: true, note: `Live YouTube metadata for ${id} via oEmbed.`, stdout, elapsedMs: Math.round(performance.now() - start) };
+    return { source: "live-metadata", note: `Live YouTube metadata for ${id} via oEmbed.`, stdout, elapsedMs: Math.round(performance.now() - start) };
   }
 
   if (cmd === "thumb" && id) {
     const thumbs = await probeThumbSet(id);
-    const best = thumbs.find(t => t.ok) || thumbs[thumbs.length - 1];
-    const lines = thumbs.map(t => `${t.ok ? "OK  " : "MISS"} ${t.label} (${t.ok ? t.width + "x" + t.height : "fallback"}) -> ${t.url}`);
+    const best = thumbs.find(t => t.ok);
+    const lines = thumbs.map(t => `${t.ok ? "OK  " : "MISS"} ${t.label} (${t.ok ? t.width + "x" + t.height : "unavailable"}) -> ${t.url}`);
     return {
-      live: true,
+      source: "browser-check",
       note: `Live YouTube CDN thumbnail probe for ${id}.`,
-      stdout: `Best available: ${best.url}\n\n` + lines.join("\n"),
+      stdout: (best ? `Best available: ${best.url}` : "No thumbnail was reachable.") + "\n\n" + lines.join("\n"),
       elapsedMs: Math.round(performance.now() - start),
     };
   }
@@ -326,8 +326,8 @@ async function runBrowserBackedCheck(config) {
       ? { live_video: { video_id: id, title: liveVideo.title, channel: liveVideo.author_name }, verified_v2_2_4_cli_output: snap }
       : snap;
     return {
-      live: true,
-      note: "Live oEmbed metadata + verified v2.2.4 CLI output (full live stream extraction requires local CLI due to YouTube CORS).",
+      source: "saved-example",
+      note: liveVideo ? "Saved v2.2.4 CLI output with live oEmbed metadata." : "Saved v2.2.4 CLI output.",
       stdout: JSON.stringify(payload, null, 2),
       elapsedMs: Math.round(performance.now() - start),
     };
@@ -341,8 +341,8 @@ async function runBrowserBackedCheck(config) {
     ...(liveVideo ? { live_oembed_check: { video_id: id, title: liveVideo.title, channel: liveVideo.author_name, thumbnail: liveVideo.thumbnail_url } } : {}),
   };
   return {
-    live: Boolean(liveVideo),
-    note: "Live browser metadata checked; run `python examples/docs_playground.py` for full local CLI execution.",
+    source: liveVideo ? "live-metadata" : "local-required",
+    note: liveVideo ? "Live oEmbed metadata. Run the local CLI for command output." : "Run the local CLI for command output.",
     stdout: JSON.stringify(infoPayload, null, 2),
     elapsedMs: Math.round(performance.now() - start),
   };
@@ -378,12 +378,21 @@ function formatOutput(text) {
     match.startsWith('"') ? "json-string" : "json-literal");
 }
 
+function resultBadge(run) {
+  if (run.failed) return ["Error", "fail"];
+  switch (run.source) {
+    case "local-cli": return run.exitCode === 0 ? ["Live CLI", "pass"] : ["Live CLI failed", "fail"];
+    case "live-metadata": return ["Live metadata", "pass"];
+    case "browser-check": return ["Browser check", "pass"];
+    case "saved-example": return ["Saved example", "example"];
+    default: return ["Local CLI required", "example"];
+  }
+}
+
 function showResult(run) {
-  resultSource.textContent = run.customNote || (run.example ? "Illustrative output. No CLI process ran." :
-    run.failed ? "The command check could not complete." :
-      "Actual output from the local AyTube CLI · " + (cookiesEnabled ? "Cookies enabled" : "Guest access"));
-  resultStatus.textContent = run.live ? "Live" : run.example ? "Info" : run.failed || run.exitCode !== 0 ? "Failed" : "Passed";
-  resultStatus.dataset.state = run.live ? "pass" : run.example ? "example" : run.failed || run.exitCode !== 0 ? "fail" : "pass";
+  resultSource.textContent = run.customNote || (run.failed ? "The command check could not complete." :
+    "Output from the local AyTube CLI · " + (cookiesEnabled ? "Cookies enabled" : "Guest access"));
+  [resultStatus.textContent, resultStatus.dataset.state] = resultBadge(run);
   resultExit.hidden = !Number.isInteger(run.exitCode);
   resultExit.textContent = resultExit.hidden ? "" : "Exit " + run.exitCode;
   resultDuration.hidden = !Number.isFinite(run.elapsedMs);
@@ -415,7 +424,7 @@ function renderHistory() {
     const label = document.createElement("code");
     label.textContent = run.name;
     const badge = document.createElement("span");
-    badge.textContent = run.live ? "Live" : run.example ? "Info" : run.failed ? "Error" : "Exit " + run.exitCode;
+    [badge.textContent, badge.dataset.state] = resultBadge(run);
     button.append(label, badge);
     button.addEventListener("click", () => { if (!running) showResult(run); });
     item.append(button);
@@ -447,7 +456,7 @@ async function runCheck() {
       consoleOutput.textContent = "Running live browser check…";
       try {
         const res = await runBrowserBackedCheck(config);
-        run = { ...run, live: res.live, example: !res.live, customNote: res.note, stdout: res.stdout, elapsedMs: res.elapsedMs };
+        run = { ...run, ...res, customNote: res.note };
       } catch (err) {
         run = { ...run, failed: true, stdout: err.message };
       } finally {

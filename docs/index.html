@@ -269,7 +269,7 @@ python -m aytube --version</code></pre>
         <div class="section-head">
           <h2 id="quick-start-title">Quick start</h2>
         </div>
-        <p>Video commands accept an 11-character ID or standard YouTube URL (<code>watch?v=</code>, <code>youtu.be/</code>, <code>shorts/</code>, <code>embed/</code>). Switch between CLI and Python inside any card.</p>
+        <p>Video commands accept an 11-character ID or standard YouTube URL (<code>watch?v=</code>, <code>youtu.be/</code>, <code>shorts/</code>, <code>live/</code>, <code>embed/</code>). Switch between CLI and Python inside any card.</p>
         <div class="quick-grid">
           <article class="quick-card glass-card neon-cyan">
             <div class="card-top">
@@ -369,8 +369,9 @@ aytube batch urls.txt -q 720p -n 3 -o downloads/ --json</code></pre></div>
             <div class="snippet"><pre><code>aytube info dQw4w9WgXcQ --json</code></pre></div>
           </article>
           <article id="command-subs" class="command glass-card" data-category="inspect" data-search="captions tracks subtitles language">
-            <div class="command-head"><h3><code>subs</code> List caption tracks</h3><button type="button" class="console-button command-check" data-check-command="subs" hidden>Check <span aria-hidden="true">↗</span></button></div>
-            <div class="snippet"><pre><code>aytube subs dQw4w9WgXcQ --json</code></pre></div>
+            <div class="command-head"><h3><code>subs</code> List or export captions</h3><button type="button" class="console-button command-check" data-check-command="subs" hidden>Check <span aria-hidden="true">↗</span></button></div>
+            <div class="snippet"><pre><code>aytube subs dQw4w9WgXcQ --json
+aytube subs dQw4w9WgXcQ --lang en --subtitle-format srt -o captions.srt</code></pre></div>
           </article>
           <article id="command-search" class="command glass-card" data-category="inspect" data-search="find videos keywords query">
             <div class="command-head"><h3><code>search</code> Find video results</h3><button type="button" class="console-button command-check" data-check-command="search" hidden>Check <span aria-hidden="true">↗</span></button></div>
@@ -411,6 +412,8 @@ aytube batch urls.txt -q 720p -n 3 -o downloads/ --json</code></pre></div>
               <tr><td><code>-a, --audio</code></td><td>Only consider audio formats when listing or selecting streams.</td></tr>
               <tr><td><code>-f, --format</code></td><td>Select by numeric itag for <code>get</code>, <code>download</code>, <code>resume</code>, or <code>batch</code>. Takes precedence over quality.</td></tr>
               <tr><td><code>-o, --output</code></td><td>Output file or directory. For <code>batch</code>, supply a directory.</td></tr>
+              <tr><td><code>--lang</code></td><td>Select a caption language such as <code>en</code> for <code>subs</code> export.</td></tr>
+              <tr><td><code>--subtitle-format</code></td><td>Save a caption track in <code>vtt</code> or <code>srt</code> format.</td></tr>
               <tr><td><code>-c, --cookies</code></td><td>Use a Netscape-format cookie file.</td></tr>
               <tr><td><code>-p, --proxy</code></td><td>Use an HTTP or HTTPS proxy.</td></tr>
               <tr><td><code>-j, --json</code></td><td>Structured JSON output for <code>get</code>, <code>list</code>, <code>info</code>, <code>subs</code>, <code>search</code>, <code>chapters</code>, <code>related</code>, and <code>batch</code>.</td></tr>
@@ -474,7 +477,7 @@ results = search("lofi hip hop", max_results=5)</code></pre>
               <tr><td>Extract &amp; verify</td><td><code>get_stream_url</code>, <code>list_formats</code>, <code>verify_stream</code>, <code>extract_video_id</code>, <code>StreamResult</code></td></tr>
               <tr><td>Download</td><td><code>download</code>, <code>download_with_resume</code>, <code>batch_download</code>, <code>get_file_size</code></td></tr>
               <tr><td>Discover</td><td><code>search</code>, <code>list_playlist</code>, <code>get_related_videos</code></td></tr>
-              <tr><td>Inspect</td><td><code>get_metadata</code>, <code>list_subtitles</code>, <code>get_chapters</code>, <code>get_channel_info</code>, <code>bypass_age_check</code></td></tr>
+              <tr><td>Inspect</td><td><code>get_metadata</code>, <code>list_subtitles</code>, <code>download_subtitles</code>, <code>get_chapters</code>, <code>get_channel_info</code>, <code>bypass_age_check</code></td></tr>
               <tr><td>Images</td><td><code>get_thumbnails</code>, <code>download_thumbnail</code>, <code>get_channel_avatar</code></td></tr>
               <tr><td>Configure</td><td><code>find_cookies_path</code>, <code>load_config</code>, <code>save_config</code>, <code>get_config</code>, <code>set_config</code>, <code>setup_wizard</code>, <code>show_config</code></td></tr>
             </tbody>

@@ -23,8 +23,6 @@ import zlib
 from typing import Any
 
 # Regex patterns for YouTube video IDs
-_WATCH_RE = re.compile(r'(?:v=|/v/|/watch\?v=|/embed/|/shorts/)([A-Za-z0-9_-]{11})')
-_SHORT_URL_RE = re.compile(r'youtu\.be/([A-Za-z0-9_-]{11})')
 _RAW_ID_RE = re.compile(r'^[A-Za-z0-9_-]{11}$')
 
 # Patterns to locate ytInitialPlayerResponse JSON in HTML
@@ -81,6 +79,7 @@ def extract_video_id(url: str) -> str | None:
         - https://youtu.be/dQw4w9WgXcQ
         - https://www.youtube.com/shorts/dQw4w9WgXcQ
         - https://www.youtube.com/embed/dQw4w9WgXcQ
+        - https://www.youtube.com/live/dQw4w9WgXcQ
         - https://www.youtube.com/v/dQw4w9WgXcQ
         - dQw4w9WgXcQ (direct 11-char ID)
     """
@@ -91,35 +90,43 @@ def extract_video_id(url: str) -> str | None:
     if _RAW_ID_RE.fullmatch(url):
         return url
 
-    if "youtu.be" in url:
-        m = _SHORT_URL_RE.search(url)
-        if m:
-            return m.group(1)
-
     try:
-        parsed = urllib.parse.urlparse(url)
-        qs = urllib.parse.parse_qs(parsed.query)
-        v = qs.get("v", [])
-        if v and len(v[0]) == 11:
-            return v[0]
-    except Exception:
-        pass
+        parsed = urllib.parse.urlsplit(url if "://" in url or url.startswith("//") else "//" + url)
+        host = parsed.hostname
+        if parsed.scheme not in ("", "http", "https") or parsed.username is not None:
+            return None
+        parts = parsed.path.strip("/").split("/")
+        if host in {"youtu.be", "www.youtu.be"} and len(parts) == 1:
+            candidate = parts[0]
+        elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+                      "youtube-nocookie.com", "www.youtube-nocookie.com"}:
+            if parts == ["watch"]:
+                candidate = urllib.parse.parse_qs(parsed.query).get("v", [""])[0]
+            elif len(parts) == 2 and parts[0] in {"v", "embed", "shorts", "live"}:
+                candidate = parts[1]
+            else:
+                return None
+        else:
+            return None
+    except ValueError:
+        return None
+    return candidate if _RAW_ID_RE.fullmatch(candidate) else None
 
-    m = _WATCH_RE.search(url)
-    if m:
-        return m.group(1)
 
-    return None
-
-
-_COOKIE_CACHE: dict[str, tuple[int, str, str, str | None]] = {}
+def _require_video_id(url: str) -> str:
+    video_id = extract_video_id(url)
+    if not video_id:
+        raise ValueError(f"Could not extract video ID from URL: {url}")
+    return video_id
 
 
 def find_cookies_path(cookies_file: str | None = None) -> str | None:
     """
     Locate valid cookies file from argument, environment, config, or standard locations.
     """
-    if cookies_file and os.path.isfile(cookies_file) and os.path.getsize(cookies_file) > 0:
+    if cookies_file:
+        if not os.path.isfile(cookies_file) or not os.path.getsize(cookies_file):
+            raise ValueError("The specified cookie file is missing or empty.")
         return os.path.abspath(cookies_file)
 
     for env_var in ("AYTUBE_COOKIES_FILE", "YOUTUBE_COOKIES_FILE", "AYTG_COOKIES_FILE"):
@@ -148,33 +155,34 @@ def find_cookies_path(cookies_file: str | None = None) -> str | None:
     return None
 
 
+def _load_cookie_jar(path: str) -> http.cookiejar.MozillaCookieJar:
+    policy = http.cookiejar.DefaultCookiePolicy(
+        strict_ns_domain=http.cookiejar.DefaultCookiePolicy.DomainStrictNonDomain,
+    )
+    jar = http.cookiejar.MozillaCookieJar(policy=policy)
+    try:
+        jar.load(path, ignore_discard=True, ignore_expires=True)
+    except (OSError, ValueError):
+        raise ValueError("Could not load the Netscape cookie file.") from None
+    # Netscape exporters use either zero or a blank expiry for session cookies.
+    for cookie in jar:
+        if cookie.expires == 0:
+            cookie.expires = None
+            cookie.discard = True
+    jar.clear_expired_cookies()
+    return jar
+
+
 def load_cookie_data(cookies_file: str | None = None) -> tuple[str, str, str | None]:
-    """
-    Parse Netscape cookies file into ``(cookie_header, sapisid, visitor_id)``.
-    Cached by file mtime to avoid repeated disk parsing.
-    """
+    """Return currently valid cookies for requests to the YouTube site root."""
     cf = find_cookies_path(cookies_file)
     if not cf:
         return "", "", None
-    try:
-        mtime_ns = os.stat(cf).st_mtime_ns
-    except OSError:
-        return "", "", None
-
-    cached = _COOKIE_CACHE.get(cf)
-    if cached and cached[0] == mtime_ns:
-        return cached[1], cached[2], cached[3]
-
-    cj = http.cookiejar.MozillaCookieJar()
-    try:
-        cj.load(cf, ignore_discard=True, ignore_expires=True)
-    except Exception:
-        return "", "", None
-
+    cj = _load_cookie_jar(cf)
     pairs: list[str] = []
     cmap: dict[str, str] = {}
     for c in cj:
-        if c.value and c.domain in {".youtube.com", "www.youtube.com", ".www.youtube.com"}:
+        if c.value and c.path == "/" and c.domain in {".youtube.com", "www.youtube.com", ".www.youtube.com"}:
             cmap[c.name] = c.value
             pairs.append(f"{c.name}={c.value}")
 
@@ -186,8 +194,13 @@ def load_cookie_data(cookies_file: str | None = None) -> tuple[str, str, str | N
         or ""
     )
     visitor_id = cmap.get("VISITOR_INFO1_LIVE")
-    _COOKIE_CACHE[cf] = (mtime_ns, cookie_hdr, sapisid, visitor_id)
     return cookie_hdr, sapisid, visitor_id
+
+
+def _cookie_cache_key(cookies_file: str | None) -> str:
+    """Keep results separate across session changes, including cookie expiry."""
+    header, _, _ = load_cookie_data(cookies_file)
+    return hashlib.sha256(header.encode()).hexdigest() if header else ""
 
 
 def build_sapisidhash(sapisid: str, origin: str = "https://www.youtube.com") -> str:
@@ -286,15 +299,7 @@ def build_opener(cookies_file: str | None = None, proxy: str | None = None) -> u
     handlers: list[Any] = [_IPv4HTTPHandler(), _IPv4HTTPSHandler(), _OriginRedirectHandler()]
     cf = find_cookies_path(cookies_file)
     if cf:
-        try:
-            policy = http.cookiejar.DefaultCookiePolicy(
-                strict_ns_domain=http.cookiejar.DefaultCookiePolicy.DomainStrictNonDomain,
-            )
-            cj = http.cookiejar.MozillaCookieJar(policy=policy)
-            cj.load(cf, ignore_discard=True, ignore_expires=True)
-            handlers.append(urllib.request.HTTPCookieProcessor(cj))
-        except Exception:
-            pass
+        handlers.append(urllib.request.HTTPCookieProcessor(_load_cookie_jar(cf)))
 
     if proxy:
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))

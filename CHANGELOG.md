@@ -2,12 +2,25 @@
 
 All notable changes to `aytube` are documented here.
 
-## [Unreleased]
+## [2.2.5] - 2026-12-20
 
 ### Added
 
 - Redesigned the docs around an RGB developer console with command presets, a Shell and Python builder, per-command checks, and run history.
 - Added an opt-in local playground runner with real CLI output, status, timing, temporary file sizes, and optional cookie-file access. GitHub Pages supports interactive examples and browser service checks.
+- Export existing YouTube captions as WebVTT or SRT through `aytube subs` and `download_subtitles()`.
+
+### Fixed
+
+- Update `_find_n_transform_call()` in `aytube/cipher.py` to support optional `var`/`let`/`const` declarations and mixed literal-integer or XOR-encoded arguments (`youtube.player.web_20261215_06_RC00` / `32ecd6ef-tv`), fixing GoogleVideo `403 Forbidden` failures on both `TVHTML5` and `WEB` streams.
+- Support YouTube live links and validate video IDs consistently in Python, the CLI and the docs playground.
+- Accept command options before or after the target and parse frame-rate suffixes such as `720p60` correctly.
+- Ignore expired cookies, isolate cached results across session changes and report missing explicit cookie files.
+- Prefer complete player responses and omit unresolved URLs from format listings. Report playback errors when YouTube denies access.
+- Reject error documents and invalid byte ranges during verification. Check existing bytes when a server ignores a resume request.
+- Parse modern search results and preserve internal `VL` sequences in playlist IDs.
+- Use the advertised quality for portrait streams in format selection and listings, with the frame width as a fallback.
+- Label saved playground examples, live metadata, browser checks, and real CLI runs distinctly.
 
 ## [2.2.4] - 2026-12-13
 

@@ -17,7 +17,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
-from .stream import StreamResult
+from .stream import StreamResult, _is_error_document
 from .utils import _output_path, build_opener, safe_filename, show_progress
 
 _STREAM_HEADERS = {
@@ -139,12 +139,13 @@ def _download_ranged(
         raise ValueError("chunk_size must be positive.")
     opener = build_opener(cookies_file, proxy)
     pos = get_file_size(output) if resume_existing else 0
-    mode = "ab" if pos else "wb"
+    mode = "r+b" if pos else "wb"
     total_size = known_size
     confirmed_size = None
     retry_403_delays = (0.7, 0.8, 0.9, 1.0, 1.1)
 
     with open(output, mode) as fp:
+        fp.seek(pos)
         while True:
             start = pos
             end = start + chunk_size - 1
@@ -189,6 +190,8 @@ def _download_ranged(
 
             assert resp is not None
             with resp:
+                if _is_error_document(resp.headers):
+                    raise OSError("Server returned an error document instead of media.")
                 status = resp.getcode()
                 length_header = resp.headers.get("Content-Length")
                 response_length = int(length_header) if length_header is not None else None
@@ -223,11 +226,14 @@ def _download_ranged(
 
                 if status == 200 and start:
                     # Server ignored Range and replayed from byte 0
+                    fp.seek(0)
                     to_skip = start
                     while to_skip > 0:
                         discard = resp.read(min(65536, to_skip))
                         if not discard:
                             raise OSError("Full response ended before the resume position.")
+                        if fp.read(len(discard)) != discard:
+                            raise OSError("Existing file does not match the returned media.")
                         to_skip -= len(discard)
                     if expected_length is not None:
                         expected_length -= start

@@ -6,10 +6,14 @@ from __future__ import annotations
 
 import html as html_module
 import json
+import os
 import re
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError
+from urllib.parse import unquote_plus, urlsplit
 
 from .innertube import (
     _INNERTUBE_URL,
@@ -22,20 +26,24 @@ from .innertube import (
     get_tv_player_context,
 )
 from .utils import (
+    _cookie_cache_key,
     _http_origin,
     _output_path,
-    extract_video_id,
+    _require_video_id,
     fetch_page,
     format_duration,
     get_player_response,
     http_request,
     load_cookie_data,
+    safe_filename,
 )
 
 _CACHE_TTL = 300.0
 _META_CACHE: dict[tuple[str, str, str], tuple[dict[str, Any], float]] = {}
 _CHAPTERS_CACHE: dict[tuple[str, str, str], tuple[list[dict[str, Any]], float]] = {}
 _CHANNEL_CACHE: dict[tuple[str, str, str], tuple[dict[str, Any], float]] = {}
+_VTT_TIMESTAMP = r"(?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3}"
+_VTT_TIMING = re.compile(rf"({_VTT_TIMESTAMP})[ \t]+-->[ \t]+({_VTT_TIMESTAMP})(?:[ \t]+.*)?")
 
 
 def _fetch_player_meta(
@@ -45,7 +53,7 @@ def _fetch_player_meta(
     timeout: int = 30,
 ) -> dict[str, Any]:
     """Fetch player response JSON for metadata/captions via keep-alive Innertube, with HTML fallback."""
-    key = (video_id, cookies_file or "", proxy or "")
+    key = (video_id, _cookie_cache_key(cookies_file), proxy or "")
     now = time.time()
     cached = _META_CACHE.get(key)
     if cached and now - cached[1] < _CACHE_TTL:
@@ -101,9 +109,7 @@ def get_metadata(
     timeout: int = 30,
 ) -> dict[str, Any]:
     """Extract video metadata without downloading stream payloads."""
-    video_id = extract_video_id(url)
-    if not video_id:
-        raise ValueError(f"Could not extract video ID from URL: {url}")
+    video_id = _require_video_id(url)
 
     pr = _fetch_player_meta(video_id, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
 
@@ -143,9 +149,7 @@ def list_subtitles(
     timeout: int = 30,
 ) -> dict[str, list[dict[str, Any]]]:
     """List available closed caption and subtitle tracks for a video."""
-    video_id = extract_video_id(url)
-    if not video_id:
-        raise ValueError(f"Could not extract video ID from URL: {url}")
+    video_id = _require_video_id(url)
 
     pr = _fetch_player_meta(video_id, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
     captions_data = pr.get("captions", {}).get("playerCaptionsTracklistRenderer", {})
@@ -188,6 +192,108 @@ def list_subtitles(
     return results
 
 
+def _webvtt_cues(document: str) -> list[tuple[str, str, str]]:
+    header, *blocks = re.split(r"\n(?:[ \t]*\n)+", document)
+    if not re.fullmatch(r"WEBVTT(?:[ \t].*)?", header.split("\n", 1)[0]):
+        raise RuntimeError("YouTube did not return WebVTT captions.")
+
+    cues = []
+    for block in blocks:
+        lines = block.splitlines()
+        if not lines or re.match(r"^(?:NOTE|STYLE|REGION)(?:[ \t]|$)", lines[0]):
+            continue
+        for index, line in enumerate(lines[:2]):
+            timing = _VTT_TIMING.fullmatch(line.strip())
+            if timing and index + 1 < len(lines):
+                cues.append((timing[1], timing[2], "\n".join(lines[index + 1:])))
+                break
+    if not cues:
+        raise RuntimeError("YouTube returned an empty caption track.")
+    return cues
+
+
+def _srt_timestamp(timestamp: str) -> str:
+    if timestamp.count(":") == 1:
+        timestamp = "00:" + timestamp
+    return timestamp.replace(".", ",")
+
+
+def download_subtitles(
+    url: str,
+    output: str | None = None,
+    *,
+    language: str | None = None,
+    subtitle_format: str | None = None,
+    cookies_file: str | None = None,
+    proxy: str | None = None,
+    timeout: int = 30,
+) -> str:
+    """Save an existing YouTube caption track as WebVTT or SRT and return its path."""
+    video_id = _require_video_id(url)
+
+    extension = ""
+    if output and not os.path.isdir(output) and not os.fspath(output).endswith(os.sep):
+        suffix = Path(output).suffix.lower().lstrip(".")
+        if suffix in {"vtt", "srt"}:
+            extension = suffix
+    subtitle_format = (subtitle_format or extension or "vtt").lower()
+    if subtitle_format not in {"vtt", "srt"}:
+        raise ValueError("Subtitle format must be vtt or srt.")
+    if extension and extension != subtitle_format:
+        raise ValueError(f"Output extension .{extension} does not match subtitle format {subtitle_format}.")
+
+    tracks = list_subtitles(video_id, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
+    candidates = [track for group in tracks.values() for track in group if track["url"]]
+    if not candidates:
+        raise ValueError("No subtitles found for this video.")
+    if language:
+        requested = language.casefold()
+        matches = [track for track in candidates if track["lang"].casefold() == requested]
+        candidates = matches or [track for track in candidates if track["lang"].casefold().startswith(requested + "-")]
+        if not candidates:
+            raise ValueError(f"No subtitles for {language}. Available languages: {', '.join(tracks)}.")
+    track = min(candidates, key=lambda item: (item["is_auto"], item["is_translated"]))
+
+    scheme, host, port = _http_origin(track["url"])
+    if scheme != "https" or port != 443 or not (host == "youtube.com" or host.endswith(".youtube.com")):
+        raise ValueError("YouTube returned an unexpected caption URL.")
+    parsed = urlsplit(track["url"])
+    query = [part for part in parsed.query.split("&") if part and unquote_plus(part.partition("=")[0]) != "fmt"]
+    caption_url = parsed._replace(query="&".join([*query, "fmt=vtt"])).geturl()
+    headers = {"User-Agent": _WEB_USER_AGENT, "Referer": "https://www.youtube.com/"}
+    cookie_header, _, _ = load_cookie_data(cookies_file) if host == "www.youtube.com" else ("", "", None)
+    if cookie_header:
+        headers["Cookie"] = cookie_header
+    _, _, data = http_request(caption_url, headers=headers, cookies_file=cookies_file, proxy=proxy, timeout=timeout)
+    document = data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    cues = _webvtt_cues(document)
+
+    if subtitle_format == "srt":
+        entries = []
+        for start, end, body in cues:
+            body = html_module.unescape(re.sub(r"<[^>\n]+>", "", body)).strip()
+            if body:
+                entries.append(f"{len(entries) + 1}\n{_srt_timestamp(start)} --> {_srt_timestamp(end)}\n{body}\n")
+        if not entries:
+            raise RuntimeError("YouTube returned no caption text to export.")
+        document = "\n".join(entries)
+
+    filename = f"{video_id}.{safe_filename(track['lang'] or 'und')}.{subtitle_format}"
+    destination = Path(_output_path(output, filename))
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=destination.parent, delete=False,
+        ) as file:
+            temporary = Path(file.name)
+            file.write(document)
+        temporary.replace(destination)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    return str(destination)
+
+
 def get_thumbnails(
     video_id: str,
     cookies_file: str | None = None,
@@ -195,7 +301,7 @@ def get_thumbnails(
     timeout: int = 30,
 ) -> list[dict[str, Any]]:
     """Return standard YouTube thumbnail URL variants for a video ID."""
-    vid = extract_video_id(video_id) or video_id
+    vid = _require_video_id(video_id)
     base_url = f"https://i.ytimg.com/vi/{vid}"
     standard = [
         {"url": f"{base_url}/default.jpg", "width": 120, "height": 90, "type": "default"},
@@ -226,7 +332,7 @@ def download_thumbnail(
     prefer_webp: bool = False,
 ) -> str:
     """Download highest resolution thumbnail image to disk."""
-    vid = extract_video_id(video_id) or video_id
+    vid = _require_video_id(video_id)
     thumbs = get_thumbnails(vid, cookies_file, proxy, timeout)
 
     ext = "webp" if prefer_webp else "jpg"
@@ -310,8 +416,8 @@ def get_chapters(
     timeout: int = 30,
 ) -> list[dict[str, Any]]:
     """Extract chapter markers and timestamps from player data, next API, or description."""
-    vid = extract_video_id(video_id) or video_id
-    cache_key = (vid, cookies_file or "", proxy or "")
+    vid = _require_video_id(video_id)
+    cache_key = (vid, _cookie_cache_key(cookies_file), proxy or "")
     now = time.time()
     cached = _CHAPTERS_CACHE.get(cache_key)
     if cached and now - cached[1] < _CACHE_TTL:
@@ -389,7 +495,7 @@ def get_related_videos(
     max_results: int = 20,
 ) -> list[dict[str, Any]]:
     """Extract recommended related videos for a given video."""
-    vid = extract_video_id(video_id) or video_id
+    vid = _require_video_id(video_id)
     return fetch_related(vid, cookies_file=cookies_file, proxy=proxy, timeout=timeout, max_results=max_results)
 
 
@@ -427,7 +533,7 @@ def get_channel_info(
     timeout: int = 30,
 ) -> dict[str, Any]:
     """Fetch channel name, subscriber count, avatar, and description."""
-    cache_key = (channel_id, cookies_file or "", proxy or "")
+    cache_key = (channel_id, _cookie_cache_key(cookies_file), proxy or "")
     now = time.time()
     cached = _CHANNEL_CACHE.get(cache_key)
     if cached and now - cached[1] < _CACHE_TTL:
@@ -512,7 +618,7 @@ def bypass_age_check(
     timeout: int = 30,
 ) -> dict[str, Any] | None:
     """Attempt embed player query for age-restricted video streams."""
-    vid = extract_video_id(video_id) or video_id
+    vid = _require_video_id(video_id)
     embed_url = f"https://www.youtube.com/embed/{vid}"
     try:
         html_code = fetch_page(embed_url, cookies_file=cookies_file, proxy=proxy, timeout=timeout)

@@ -4,7 +4,6 @@ aytube.stream - Stream selection, itag mapping, resolution sorting, and verifica
 
 from __future__ import annotations
 
-import os
 import re
 import time
 import urllib.error
@@ -172,16 +171,24 @@ def is_video_only(fmt: dict) -> bool:
 
 def quality_rank(quality_str: str) -> int:
     """Calculate a numeric rank for sorting resolutions."""
-    q = str(quality_str).lower().replace("p", "").replace("k", "")
-    if q.startswith("hd"):
-        q = q[2:]
-    if str(quality_str).lower().endswith("k"):
-        return _QUALITY_RANK.get(quality_str.lower(), -1)
-    try:
-        return int(q)
-    except ValueError:
-        pass
-    return _QUALITY_RANK.get(quality_str.lower(), -1)
+    q = str(quality_str).strip().lower()
+    if q in _QUALITY_RANK:
+        return _QUALITY_RANK[q]
+    match = re.fullmatch(r"(?:hd)?([1-9]\d*)(?:p(?:\d+)?)?", q)
+    if match:
+        return int(match[1])
+    raise ValueError(f"Unknown video quality: {quality_str}")
+
+
+def _video_resolution(fmt: dict) -> int:
+    width = fmt.get("width") or 0
+    height = fmt.get("height") or 0
+    if height and width >= height:
+        return height
+
+    # Portrait formats still use labels such as 720p for a 720 × 1280 frame.
+    label = re.match(r"(\d+)p", fmt.get("qualityLabel") or "", re.IGNORECASE)
+    return int(label[1]) if label else (min(width, height) if width and height else height)
 
 
 def find_best_stream(
@@ -219,7 +226,9 @@ def find_best_stream(
 
     if not audio_only:
         video_formats = [f for f in valid if format_type(f) == "video"]
-        valid = video_formats or valid
+        if not video_formats:
+            raise ValueError("No video formats available.")
+        valid = video_formats
     ftype = format_type(valid[0])
     best = _pick_best(valid, ftype, target, itag_content_length)
     return _fmt_to_result(best, ftype)
@@ -237,16 +246,13 @@ def _pick_best(
 
     scored: list[tuple[dict, int]] = []
     for fmt in formats:
-        itag = fmt.get("itag", 0)
-        height = fmt.get("height", 0) or 0
-        bitrate = fmt.get("bitrate", 0) or 0
-
         if ftype == "video":
-            q_rank = height if height else quality_rank(
+            itag = fmt.get("itag", 0)
+            q_rank = _video_resolution(fmt) or quality_rank(
                 _ITAG_TYPE_MAP.get(itag, ("", "", "360p"))[2]
             )
         else:
-            q_rank = bitrate
+            q_rank = fmt.get("bitrate") or 0
         scored.append((fmt, q_rank))
 
     if target_rank >= 9000:
@@ -299,15 +305,12 @@ def _pick_with_bonus(
     itag_content_length: dict | None = None,
 ) -> dict:
     scored = []
-    for fmt, _ in candidates:
+    for fmt, rank in candidates:
         itag = fmt.get("itag", 0)
         mime, _ = parse_mime_type(fmt.get("mimeType", ""))
         container_bonus = 10 if mime == "mp4" else 0
         cl_bonus = 500 if (itag_content_length and itag in itag_content_length) else 0
-        height = fmt.get("height", 0) or 0
-        bitrate = fmt.get("bitrate", 0) or 0
-        primary = bitrate if height == 0 else height
-        score = (primary, container_bonus + cl_bonus)
+        score = (rank, container_bonus + cl_bonus)
         scored.append((score, fmt))
     scored.sort(key=lambda x: x[0], reverse=True)
     return scored[0][1]
@@ -335,8 +338,8 @@ def _fmt_to_result(fmt: dict, ftype: str) -> StreamResult:
         acodec = acodec or vcodec
         vcodec = ""
     else:
-        height = fmt.get("height", 0) or 0
-        quality_str = f"{height}p" if height else fmt.get("qualityLabel", mime)
+        resolution = _video_resolution(fmt)
+        quality_str = f"{resolution}p" if resolution else fmt.get("qualityLabel", mime)
         if is_video_only(fmt):
             acodec = ""
 
@@ -351,8 +354,13 @@ def _fmt_to_result(fmt: dict, ftype: str) -> StreamResult:
         itag=itag,
         mime_type=fmt.get("mimeType", ""),
         size=content_len,
-        raw=fmt,
+        raw=fmt.copy(),
     )
+
+
+def _is_error_document(headers) -> bool:
+    mime = headers.get("Content-Type", "").split(";", 1)[0].lower().strip()
+    return mime in {"text/html", "application/xhtml+xml", "application/json", "application/xml", "text/xml"}
 
 
 def verify_stream(
@@ -363,7 +371,7 @@ def verify_stream(
 ) -> int:
     """
     Verify stream playability via HTTP byte-range request. Returns content length or 0.
-    Retries once on googlevideo.com 403 to allow CDN URL activation.
+    Reject error documents, invalid ranges and empty responses.
     """
     opener = build_opener(cookies_file, proxy)
     headers = {
@@ -382,17 +390,22 @@ def verify_stream(
             req = urllib.request.Request(url, headers=headers)
             with opener.open(req, timeout=timeout) as resp:
                 code = resp.getcode()
-                resp_headers = resp.info()
-            if code in (200, 206):
-                cr = resp_headers.get("Content-Range", "")
-                if "/" in cr:
-                    try:
-                        return int(cr.split("/")[-1])
-                    except ValueError:
-                        pass
-                return int(resp_headers.get("Content-Length", 0))
-            return 0
+                if code not in (200, 206) or _is_error_document(resp.headers):
+                    return 0
+                length = resp.headers.get("Content-Length")
+                if code == 206:
+                    match = re.fullmatch(r"bytes 0-(\d+)/(\d+)", resp.headers.get("Content-Range", "").strip(), re.I)
+                    if not match:
+                        return 0
+                    end, size = int(match[1]), int(match[2])
+                    if end > 1024 or end >= size or (length is not None and int(length) != end + 1):
+                        return 0
+                else:
+                    size = int(length or 0)
+                probe_size = end + 1 if code == 206 else 1
+                return size if size > 0 and len(resp.read(probe_size)) == probe_size else 0
         except urllib.error.HTTPError as exc:
+            exc.close()
             if exc.code == 403 and attempt < len(retry_delays):
                 time.sleep(retry_delays[attempt])
                 continue

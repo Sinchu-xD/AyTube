@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from .utils import build_sapisidhash, http_request, load_cookie_data
+from .utils import _cookie_cache_key, build_sapisidhash, http_request, load_cookie_data
 
 _INNERTUBE_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
 _BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
@@ -496,9 +496,9 @@ def fetch_playlist(
     """
     Fetch videos belonging to a playlist via Innertube browse API.
     """
-    clean_id = playlist_id.replace("VL", "")
+    clean_id = playlist_id.removeprefix("VL")
     browse_id = f"VL{clean_id}"
-    cache_key = (browse_id, max_results, cookies_file or "", proxy or "")
+    cache_key = (browse_id, max_results, _cookie_cache_key(cookies_file), proxy or "")
     now = time.time()
     cached = _PLAYLIST_CACHE.get(cache_key)
     if cached and now - cached[1] < _DATA_CACHE_TTL:
@@ -578,7 +578,7 @@ def fetch_next_response(
     timeout: int = 30,
 ) -> dict[str, Any]:
     """Fetch and cache Innertube /next payload using lightweight MWEB (or WEB with cookies)."""
-    cache_key = (video_id, cookies_file or "", proxy or "")
+    cache_key = (video_id, _cookie_cache_key(cookies_file), proxy or "")
     now = time.time()
     cached = _NEXT_CACHE.get(cache_key)
     if cached and now - cached[1] < _DATA_CACHE_TTL:

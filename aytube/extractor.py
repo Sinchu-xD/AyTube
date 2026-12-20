@@ -20,6 +20,7 @@ from .cipher import (
 from .innertube import _iter_player_responses, fetch_playlist
 from .stream import (
     _ITAG_TYPE_MAP,
+    _video_resolution,
     StreamResult,
     codec_from_mime,
     find_best_stream,
@@ -28,9 +29,10 @@ from .stream import (
     verify_stream,
 )
 from .utils import (
+    _cookie_cache_key,
+    _require_video_id,
     detect_bot_challenge,
     extract_player_js_url,
-    extract_video_id,
     fetch_page,
     fetch_player_js,
     find_cookies_path,
@@ -129,16 +131,12 @@ def _resolve_formats_from_response(
     cookies: str | None,
     proxy: str | None,
     timeout: int,
-    prefetched_title: str = "",
 ) -> tuple[list[dict], dict[int, int], str, bool]:
     streaming_data = player_response.get("streamingData", {})
     video_details = player_response.get("videoDetails", {})
     playability = player_response.get("playabilityStatus", {})
 
-    vid = video_details.get("videoId", "")
-    title = video_details.get("title", "") or prefetched_title or (
-        _fetch_oembed_title(vid, cookies=cookies, proxy=proxy, timeout=timeout) if vid else ""
-    )
+    title = video_details.get("title") or ""
     is_live = bool(video_details.get("isLive", False))
 
     formats = streaming_data.get("formats", [])
@@ -169,6 +167,8 @@ def _resolve_formats_from_response(
     else:
         all_formats = _process_formats_html(all_formats, html or "", cookies, proxy, timeout)
 
+    if not title and not cookies and video_details.get("videoId"):
+        title = _fetch_oembed_title(video_details["videoId"], proxy=proxy, timeout=timeout)
     return all_formats, itag_content_length, title, is_live
 
 
@@ -181,6 +181,39 @@ def _stream_candidates(
     if method in ("auto", "html"):
         response, html = _fetch_html_player(video_id, cookies, proxy, timeout)
         yield "html", response, None, html
+
+
+def _resolved_candidates(
+    video_id: str, cookies: str | None, proxy: str | None, timeout: int, method: str,
+) -> Iterator[tuple[list[dict], dict[int, int], str, bool]]:
+    """Prefer complete player responses. Keep partial responses as a last resort."""
+    partial = []
+    error = None
+    yielded = False
+    try:
+        for source, response, player_js, html in _stream_candidates(video_id, cookies, proxy, timeout, method):
+            try:
+                formats, lengths, title, live = _resolve_formats_from_response(
+                    response, fetch_method=source, player_js=player_js, html=html,
+                    cookies=cookies, proxy=proxy, timeout=timeout,
+                )
+            except (RuntimeError, ValueError) as exc:
+                error = exc
+                continue
+            direct = [fmt for fmt in formats if fmt.get("url")]
+            if not direct:
+                error = ValueError("No formats with direct URLs available.")
+            elif len(direct) < len(formats):
+                partial.append((direct, lengths, title, live))
+            else:
+                yielded = True
+                yield direct, lengths, title, live
+    except (OSError, RuntimeError, ValueError) as exc:
+        error = exc
+
+    if not yielded and not partial and error:
+        raise error
+    yield from sorted(partial, key=lambda entry: len(entry[0]), reverse=True)
 
 
 def get_stream_url(
@@ -199,14 +232,13 @@ def get_stream_url(
     Pass an integer quality to request an exact itag. With verify=True, raise
     RuntimeError if a non-live stream cannot be verified.
     """
-    video_id = extract_video_id(url)
-    if not video_id:
-        raise ValueError(f"Could not extract video ID from URL: {url}")
-
+    video_id = _require_video_id(url)
+    if method not in ("auto", "innertube", "html"):
+        raise ValueError("Method must be auto, innertube or html.")
     cookies = find_cookies_path(cookies_file)
 
     # 1. Cache hit check
-    cache_key = (video_id, cookies, proxy, method)
+    cache_key = (video_id, _cookie_cache_key(cookies), proxy, method)
     cached = _FORMAT_CACHE.get(cache_key)
     if cached:
         cached_formats, cached_cl, cached_ts, cached_title, cached_live = cached
@@ -240,21 +272,8 @@ def get_stream_url(
     last_error: Exception | None = None
     verification_error: RuntimeError | None = None
     try:
-        for source, response, player_js, html in _stream_candidates(video_id, cookies, proxy, timeout, method):
-            if title_thread is not None and not response.get("videoDetails", {}).get("title"):
-                title_thread.join(timeout=2.0)
-                title_thread = None
+        for formats, lengths, title, is_live in _resolved_candidates(video_id, cookies, proxy, timeout, method):
             try:
-                formats, lengths, title, is_live = _resolve_formats_from_response(
-                    response,
-                    fetch_method=source,
-                    player_js=player_js,
-                    html=html,
-                    cookies=cookies,
-                    proxy=proxy,
-                    timeout=timeout,
-                    prefetched_title=title_box[0],
-                )
                 result = find_best_stream(
                     formats, quality=quality, audio_only=audio_only, is_live=is_live, itag_content_length=lengths,
                 )
@@ -269,6 +288,9 @@ def get_stream_url(
                     )
                     continue
                 result.size = result.size or checked_size
+            if not title and title_thread is not None:
+                title_thread.join(timeout=2.0)
+                title = title_box[0]
             result.title = title
             result.video_id = video_id
             _FORMAT_CACHE[cache_key] = (formats, lengths, time.monotonic(), title, is_live)
@@ -289,21 +311,13 @@ def list_formats(
     """
     List all available video and audio streams for a video.
     """
-    video_id = extract_video_id(url)
-    if not video_id:
-        raise ValueError(f"Could not extract video ID from URL: {url}")
+    video_id = _require_video_id(url)
 
     cookies = find_cookies_path(cookies_file)
     all_formats: list[dict] = []
 
-    for source, response, player_js, html in _stream_candidates(video_id, cookies, proxy, timeout, "auto"):
-        data = response.get("streamingData", {})
-        formats = [dict(fmt) for fmt in data.get("formats", []) + data.get("adaptiveFormats", [])]
-        if source == "html":
-            _process_formats_html(formats, html or "", cookies, proxy, timeout)
-        elif player_js or has_cipher(formats) or has_n_parameter(formats):
-            solve_formats(formats, player_js)
-        if any(fmt.get("url") and (not audio_only or fmt.get("mimeType", "").startswith("audio/")) for fmt in formats):
+    for formats, _, _, _ in _resolved_candidates(video_id, cookies, proxy, timeout, "auto"):
+        if not audio_only or any(fmt.get("mimeType", "").startswith("audio/") for fmt in formats):
             all_formats = formats
             break
 
@@ -311,7 +325,6 @@ def list_formats(
     for fmt in all_formats:
         mime, codecs = parse_mime_type(fmt.get("mimeType", ""))
         itag = fmt.get("itag", 0)
-        height = fmt.get("height", 0) or 0
         ftype = "audio" if fmt.get("mimeType", "").startswith("audio") else "video"
 
         if audio_only and ftype != "audio":
@@ -329,7 +342,8 @@ def list_formats(
                 aq = fmt.get("audioQuality", "")
                 quality_label = "high" if "high" in aq.lower() else "medium" if "medium" in aq.lower() else "low"
         else:
-            quality_label = f"{height}p" if height else fmt.get("qualityLabel", "")
+            resolution = _video_resolution(fmt)
+            quality_label = f"{resolution}p" if resolution else fmt.get("qualityLabel", "")
 
         is_hdr = any(hdr in (codecs or "").lower() for hdr in ["hdr", "bt2020", "smpte2084"])
         is_vo = is_video_only(fmt)

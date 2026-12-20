@@ -27,6 +27,11 @@ OPUS = {
     "itag": 251, "url": "https://cdn.example/opus", "bitrate": 150000,
     "mimeType": 'audio/webm; codecs="opus"',
 }
+PORTRAIT_FORMATS = [
+    {**MUXED, "itag": 135, "width": 480, "height": 854, "qualityLabel": "480p"},
+    {**MUXED, "itag": 136, "width": 716, "height": 1280, "qualityLabel": "720p60"},
+    {**MUXED, "itag": 137, "width": 1080, "height": 1920},
+]
 
 
 class TestFormats(unittest.TestCase):
@@ -53,6 +58,17 @@ class TestFormats(unittest.TestCase):
             muxed, _, _ = extractor.list_formats(VIDEO_ID)
         self.assertFalse(muxed["is_video_only"])
         self.assertEqual(muxed["audio_codec"], "mp4a.40.2")
+
+    def test_short_quality_uses_the_same_resolution_for_selection_and_listing(self):
+        for quality, itag, label in (("720p", 136, "720p"), ("1080p", 137, "1080p"), ("best", 137, "1080p")):
+            with self.subTest(quality=quality):
+                stream = find_best_stream(PORTRAIT_FORMATS, quality=quality)
+                self.assertEqual((stream.itag, stream.quality), (itag, label))
+
+        player = {"streamingData": {"formats": PORTRAIT_FORMATS}}
+        with patch.object(extractor, "find_cookies_path", return_value=None), \
+             patch.object(extractor, "_iter_player_responses", return_value=[(player, None)]):
+            self.assertEqual([item["quality"] for item in extractor.list_formats(VIDEO_ID)], ["480p", "720p", "1080p"])
 
 
 class TestFeatureDownloads(unittest.TestCase):
@@ -112,6 +128,47 @@ class TestMetadataFeatures(unittest.TestCase):
                 self.assertEqual(utils.load_config(), utils.DEFAULT_CONFIG)
 
 
+class TestSubtitleExport(unittest.TestCase):
+    tracks = {
+        "en-US": [
+            {"url": "https://www.youtube.com/api/timedtext?kind=asr", "lang": "en-US", "is_auto": True, "is_translated": False},
+            {"url": "https://www.youtube.com/api/timedtext?lang=en-US&sig=x%2fy&fmt=json3", "lang": "en-US", "is_auto": False, "is_translated": False},
+        ],
+    }
+    webvtt = b"""WEBVTT\nKind: captions\n\nNOTE provider metadata\n\ncue-1\n00:01.250 --> 00:03.500 align:start\n<v Speaker>Hello &amp; welcome</v>\nnext line\n\n01:02:03.000 --> 01:02:04.000\n<c>Second cue</c>\n"""
+
+    def test_srt_export_selects_manual_track_and_preserves_signed_query(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(metadata, "list_subtitles", return_value=self.tracks), \
+             patch.object(metadata, "load_cookie_data", return_value=("cookie=fixture", "", None)), \
+             patch.object(metadata, "http_request", return_value=(200, {}, self.webvtt)) as request:
+            output = metadata.download_subtitles(VIDEO_ID, output=folder, language="EN", subtitle_format="srt")
+            self.assertEqual(Path(output).name, f"{VIDEO_ID}.en-US.srt")
+            self.assertEqual(Path(output).read_text(), (
+                "1\n00:00:01,250 --> 00:00:03,500\nHello & welcome\nnext line\n\n"
+                "2\n01:02:03,000 --> 01:02:04,000\nSecond cue\n"
+            ))
+        self.assertEqual(request.call_args.args[0], "https://www.youtube.com/api/timedtext?lang=en-US&sig=x%2fy&fmt=vtt")
+        self.assertEqual(request.call_args.kwargs["headers"]["Cookie"], "cookie=fixture")
+
+    def test_vtt_passthrough_and_invalid_response_leaves_existing_file_intact(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             patch.object(metadata, "list_subtitles", return_value=self.tracks), \
+             patch.object(metadata, "load_cookie_data", return_value=("", "", None)), \
+             patch.object(metadata, "http_request", side_effect=[(200, {}, self.webvtt), (200, {}, b"WEBVTT\n\n")]):
+            path = Path(folder) / "captions.vtt"
+            self.assertEqual(metadata.download_subtitles(VIDEO_ID, output=str(path)), str(path))
+            self.assertEqual(path.read_bytes(), self.webvtt)
+            with self.assertRaisesRegex(RuntimeError, "empty caption track"):
+                metadata.download_subtitles(VIDEO_ID, output=str(path))
+            self.assertEqual(path.read_bytes(), self.webvtt)
+
+    def test_missing_language_reports_available_languages(self):
+        with patch.object(metadata, "list_subtitles", return_value=self.tracks):
+            with self.assertRaisesRegex(ValueError, "Available languages: en-US"):
+                metadata.download_subtitles(VIDEO_ID, language="fr")
+
+
 class TestCliFeatures(unittest.TestCase):
     def test_get_uses_saved_settings_and_explicit_flags_override_them(self):
         config = dict(utils.DEFAULT_CONFIG, default_quality="720p", proxy="http://proxy.example:8080", default_timeout=7)
@@ -133,6 +190,16 @@ class TestCliFeatures(unittest.TestCase):
              redirect_stdout(io.StringIO()) as output:
             cli.main()
             self.assertEqual(json.loads(output.getvalue()), {})
+
+    def test_subtitle_export_reports_saved_path_as_json(self):
+        with patch("sys.argv", ["aytube", "subs", VIDEO_ID, "--lang", "en", "--subtitle-format", "srt", "--json"]), \
+             patch.object(cli, "load_config", return_value=utils.DEFAULT_CONFIG), \
+             patch.object(cli, "download_subtitles", return_value="caption.srt") as export, \
+             redirect_stdout(io.StringIO()) as output:
+            cli.main()
+            self.assertEqual(json.loads(output.getvalue()), {"path": "caption.srt"})
+        self.assertEqual(export.call_args.kwargs["language"], "en")
+        self.assertEqual(export.call_args.kwargs["subtitle_format"], "srt")
 
     def test_failed_batch_emits_json_and_exits_nonzero(self):
         with tempfile.TemporaryDirectory() as folder:

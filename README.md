@@ -41,7 +41,7 @@ aytube download dQw4w9WgXcQ -q 1080p -o video.mp4
 aytube download dQw4w9WgXcQ -a -q high -o downloads/
 ```
 
-Use a video ID or a full YouTube URL. A bare video ID or URL runs `download`. You can also run every command with `python -m aytube`.
+Use an 11-character video ID or a YouTube watch, Shorts, live, embed or youtu.be link. A bare video ID or URL runs `download`. Options can go before or after the video ID. You can also run every command with `python -m aytube`.
 
 ## CLI
 
@@ -53,7 +53,7 @@ Use a video ID or a full YouTube URL. A bare video ID or URL runs `download`. Yo
 | `resume` | `aytube resume dQw4w9WgXcQ -f 18 -o video.mp4` | Continue a partial file with the same itag and output path |
 | `batch` | `aytube batch urls.txt -q 720p -n 3 -o downloads/ --json` | Download one URL or ID per line |
 | `info` | `aytube info dQw4w9WgXcQ --json` | Read video metadata |
-| `subs` | `aytube subs dQw4w9WgXcQ --json` | List subtitle and caption tracks |
+| `subs` | `aytube subs dQw4w9WgXcQ --json` | List caption tracks or save one as WebVTT or SRT |
 | `search` | `aytube search "lofi hip hop" -N 5 --json` | Find videos by query |
 | `thumb` | `aytube thumb dQw4w9WgXcQ -o thumbnail.jpg` | Download a thumbnail |
 | `chapters` | `aytube chapters dQw4w9WgXcQ --json` | List chapter markers |
@@ -67,6 +67,8 @@ Use a video ID or a full YouTube URL. A bare video ID or URL runs `download`. Yo
 | `-a, --audio` | Filter to audio-only formats. |
 | `-f, --format` | Request an exact itag in `get`, `download`, `resume`, or `batch`. Takes precedence over quality. |
 | `-o, --output` | Output path. Use a directory for `batch`. End a new directory path in a separator to have AyTube create it for a single download. |
+| `--lang` | Select the caption language for `subs` export, such as `en` or `es-419`. |
+| `--subtitle-format` | Export an existing caption track with `subs` as `vtt` or `srt`. An output filename ending in `.vtt` or `.srt` also selects its format. |
 | `-c, --cookies` | Path to a Netscape-format cookie file. |
 | `-p, --proxy` | HTTP or HTTPS proxy URL. |
 | `-j, --json` | Structured results for `get`, `list`, `info`, `subs`, `search`, `chapters`, `related`, and `batch`. |
@@ -77,7 +79,7 @@ Use a video ID or a full YouTube URL. A bare video ID or URL runs `download`. Yo
 | `-v, --verbose` | Print error tracebacks. |
 | `-h, --help` / `--version` | Show the command usage or the installed version. |
 
-Formats vary by video. Use `list` before choosing an itag. AyTube keeps the chosen audio container when it generates a filename. For a download that combines separate tracks, rerun `download` to retry. Use `resume` for a partial single-stream file.
+Formats vary by video. Use `list` before choosing an itag. It shows formats with resolved URLs. Use `get` to check whether the CDN serves the selected stream. A label such as `720p60` targets 720p resolution. For a specific frame rate, choose an exact itag. AyTube keeps the chosen audio container when it generates a filename. For a download that combines separate tracks, rerun `download` to retry. Use `resume` for a partial single-stream file.
 
 | Common itags | Format |
 | --- | --- |
@@ -94,6 +96,10 @@ aytube batch urls.txt -q 720p -n 3 -o downloads/ --json
 ```
 
 Batch files accept blank lines and comments starting with `#`. A batch exits with an error if any item fails or the file has no entries.
+
+```bash
+aytube subs dQw4w9WgXcQ --lang en --subtitle-format srt -o captions.srt
+```
 
 ## Python API
 
@@ -113,7 +119,7 @@ results = search("lofi hip hop", max_results=5)
 | Stream extraction | `get_stream_url`, `list_formats`, `verify_stream`, `extract_video_id`, `StreamResult` |
 | Downloads | `download`, `download_with_resume`, `batch_download`, `get_file_size` |
 | Discovery | `search`, `list_playlist`, `get_related_videos` |
-| Metadata | `get_metadata`, `list_subtitles`, `get_chapters`, `get_channel_info`, `bypass_age_check` |
+| Metadata | `get_metadata`, `list_subtitles`, `download_subtitles`, `get_chapters`, `get_channel_info`, `bypass_age_check` |
 | Images | `get_thumbnails`, `download_thumbnail`, `get_channel_avatar` |
 | Settings | `find_cookies_path`, `load_config`, `save_config`, `get_config`, `set_config`, `setup_wizard`, `show_config` |
 
@@ -121,7 +127,7 @@ The Python API also accepts `cookies_file`, `proxy` and `timeout` on network ope
 
 ## Configuration and cookies
 
-Use `aytube setup` and `aytube show` to manage settings in `~/.config/aytube/config.json`. Cookie lookup checks the explicit path, environment variables, saved settings, and common filenames in standard locations, in that order. Export Netscape cookies from your own browser session and keep the file private. [Cookie exporter installation](https://github.com/Sinchu-xD/AyTube/blob/main/extension/README.md)
+Use `aytube setup` and `aytube show` to manage settings in `~/.config/aytube/config.json`. An explicit `--cookies` file must exist and be nonempty. When omitted, AyTube checks environment variables, saved settings and common filenames in standard locations. Expired cookies are ignored. A blank or zero expiry denotes a session cookie. Export Netscape cookies from your own browser session and keep the file private. [Cookie exporter installation](https://github.com/Sinchu-xD/AyTube/blob/main/extension/README.md)
 
 ```bash
 aytube get dQw4w9WgXcQ -c "/path/to/cookies.txt"

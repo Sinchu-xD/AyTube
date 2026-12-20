@@ -4,7 +4,7 @@ aytube - Python YouTube stream extractor and downloader (stdlib only).
 
 from __future__ import annotations
 
-__version__ = "2.2.4"
+__version__ = "2.2.5"
 __author__ = "ABHISHEK THAKUR"
 __email__ = "abhiyanshicreation@gmail.com"
 __license__ = "MIT"
@@ -22,6 +22,7 @@ from .extractor import (
 )
 from .metadata import (
     bypass_age_check,
+    download_subtitles,
     download_thumbnail,
     get_channel_avatar,
     get_channel_info,
@@ -60,6 +61,7 @@ __all__ = [
     # Metadata & Media
     "get_metadata",
     "list_subtitles",
+    "download_subtitles",
     "get_thumbnails",
     "download_thumbnail",
     "get_chapters",

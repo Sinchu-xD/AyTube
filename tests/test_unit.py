@@ -185,5 +185,33 @@ class TestCrashAutoRecovery(unittest.TestCase):
         cipher.close_cipher_workers()
 
 
+class TestNTransformExtraction(unittest.TestCase):
+    def test_find_n_transform_call_variants(self):
+        from aytube.cipher import _find_n_transform_call
+
+        tbl = ["x", "n", "set"]
+        # Literal first arg + XOR second arg + var declaration (web_20261215 player style)
+        k = 4195
+        s_js = (
+            f"var f=ca(5,e^{k ^ 1903},c);"
+            f"d[ba[e^{k ^ 2}]](ba[e^{k ^ 1}],f);"
+        )
+        self.assertEqual(_find_n_transform_call(s_js, tbl, "ba"), ("ca", 5, 1903))
+
+        # Both args XOR'd, no var declaration (older style)
+        legacy_js = (
+            f"f=cb(e^{k ^ 12},e^{k ^ 345},c);"
+            f"d[ba[e^{k ^ 2}]](ba[e^{k ^ 1}],f);"
+        )
+        self.assertEqual(_find_n_transform_call(legacy_js, tbl, "ba"), ("cb", 12, 345))
+
+        # Both args literal integers with let declaration
+        lit_js = (
+            f"let f=cc(7,888,c);"
+            f"d[g.d[e^{k ^ 2}]](g.d[e^{k ^ 1}],f);"
+        )
+        self.assertEqual(_find_n_transform_call(lit_js, tbl, "g.d"), ("cc", 7, 888))
+
+
 if __name__ == "__main__":
     unittest.main()

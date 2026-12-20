@@ -15,14 +15,13 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from aytube import __version__
+from aytube import __version__, extract_video_id
 
 DEFAULT_VIDEO = "dQw4w9WgXcQ"
-VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 MEDIA = {"get", "download", "resume", "batch"}
 JSON_COMMANDS = {"get", "list", "info", "subs", "search", "chapters", "related", "batch"}
 CONFIG_COMMANDS = {"setup", "show", "help", "version"}
@@ -90,25 +89,8 @@ main()
 
 
 def video_id(value: str) -> str:
-    if VIDEO_ID.fullmatch(value):
-        return value
-    url = urlsplit(value)
-    if url.scheme not in {"https", "http"} or url.username is not None or url.password is not None:
-        raise ValueError("Enter a YouTube video ID or URL.")
-    host = url.hostname
-    parts = url.path.strip("/").split("/")
-    if host == "youtu.be" and len(parts) == 1:
-        candidate = parts[0]
-    elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}:
-        if parts == ["watch"]:
-            candidate = parse_qs(url.query).get("v", [""])[0]
-        elif len(parts) == 2 and parts[0] in {"embed", "shorts", "live", "v"}:
-            candidate = parts[1]
-        else:
-            candidate = ""
-    else:
-        candidate = ""
-    if not VIDEO_ID.fullmatch(candidate):
+    candidate = extract_video_id(value)
+    if candidate is None:
         raise ValueError("Enter a YouTube video ID or URL.")
     return candidate
 
@@ -148,7 +130,9 @@ def build_args(payload: dict, scratch: Path) -> list[str]:
         (scratch / "urls.txt").write_text("\n".join(ids) + "\n", encoding="utf-8")
         args.append("urls.txt")
     else:
-        args.append(video_id(target))
+        identifier = video_id(target)
+        # A leading dash is legal in YouTube IDs but argparse treats it as an option.
+        args.append(f"https://youtu.be/{identifier}" if identifier.startswith("-") else identifier)
 
     if command in MEDIA:
         itag = payload.get("itag")

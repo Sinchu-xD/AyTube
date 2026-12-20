@@ -17,9 +17,10 @@ from .innertube import (
     CLIENT_PROFILES,
     _build_api_headers,
     _build_public_headers,
+    _parse_lockup_view_model,
     _parse_video_context_renderer,
 )
-from .utils import http_request, load_cookie_data
+from .utils import _cookie_cache_key, http_request, load_cookie_data
 
 _SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
 _SEARCH_CACHE_TTL = 120.0
@@ -34,6 +35,11 @@ def _parse_video_renderers(data: Any, max_results: int) -> list[dict[str, Any]]:
         if len(results) >= max_results:
             return
         if isinstance(obj, dict):
+            if obj.get("lockupViewModel"):
+                parsed = _parse_lockup_view_model(obj["lockupViewModel"], seen)
+                if parsed:
+                    results.append(parsed)
+                return
             for key in ("videoWithContextRenderer", "videoRenderer"):
                 renderer = obj.get(key)
                 if renderer:
@@ -59,7 +65,7 @@ def search(
     max_results: int = 20,
 ) -> list[dict[str, Any]]:
     """Search YouTube videos by keyword or phrase."""
-    cache_key = (query, max_results, cookies_file or "", proxy or "")
+    cache_key = (query, max_results, _cookie_cache_key(cookies_file), proxy or "")
     now = time.time()
     cached = _SEARCH_CACHE.get(cache_key)
     if cached and now - cached[1] < _SEARCH_CACHE_TTL:

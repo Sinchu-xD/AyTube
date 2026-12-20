@@ -453,16 +453,32 @@ def _find_n_transform_call(js: str, table: list[str], table_name: str) -> tuple[
         return None
     table_expr = re.escape(table_name)
     callsite = re.compile(
-        rf"(?P<result>{_JS_NAME})\s*=\s*(?P<fn>{_JS_NAME})\(\s*(?P<key>{_JS_NAME})\s*\^\s*(?P<first>\d+)"
-        rf"\s*,\s*(?P=key)\s*\^\s*(?P<second>\d+)\s*,\s*{_JS_NAME}\s*\)\s*;\s*"
-        rf"{_JS_NAME}\[{table_expr}\[(?P=key)\s*\^\s*(?P<setter>\d+)\]\]"
+        rf"(?:(?:var|let|const)\s+)?(?P<result>{_JS_NAME})\s*=\s*"
+        rf"(?P<fn>{_JS_NAME})\(\s*(?P<first>[^,()]+)\s*,\s*(?P<second>[^,()]+)\s*,\s*{_JS_NAME}\s*\)\s*;\s*"
+        rf"{_JS_NAME}\[{table_expr}\[(?P<key>{_JS_NAME})\s*\^\s*(?P<setter>\d+)\]\]"
         rf"\(\s*{table_expr}\[(?P=key)\s*\^\s*(?P<parameter>\d+)\]\s*,\s*(?P=result)\s*\)",
     )
+    set_idx = table.index("set")
+    n_idx = table.index("n")
+
+    def _eval_arg(expr: str, key_name: str, key_val: int) -> int | None:
+        raw = expr.strip()
+        if raw.isdecimal():
+            return int(raw)
+        xm = re.fullmatch(rf"{re.escape(key_name)}\s*\^\s*(\d+)", raw)
+        if xm:
+            return int(xm.group(1)) ^ key_val
+        return None
+
     hooks = set()
     for match in callsite.finditer(js):
-        key = int(match["parameter"]) ^ table.index("n")
-        if (int(match["setter"]) ^ key) == table.index("set"):
-            hooks.add((match["fn"], int(match["first"]) ^ key, int(match["second"]) ^ key))
+        key_val = int(match["parameter"]) ^ n_idx
+        if (int(match["setter"]) ^ key_val) != set_idx:
+            continue
+        first_val = _eval_arg(match["first"], match["key"], key_val)
+        second_val = _eval_arg(match["second"], match["key"], key_val)
+        if first_val is not None and second_val is not None:
+            hooks.add((match["fn"], first_val, second_val))
     return hooks.pop() if len(hooks) == 1 else None
 
 

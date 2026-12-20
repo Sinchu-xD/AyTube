@@ -30,9 +30,11 @@ from aytube import (
     __version__,
     batch_download,
     download,
+    download_subtitles,
     download_thumbnail,
     download_with_resume,
     extract_video_id,
+    find_cookies_path,
     get_chapters,
     get_metadata,
     get_related_videos,
@@ -45,17 +47,6 @@ from aytube import (
     show_config,
 )
 from aytube.downloader import _download_output
-
-
-def _is_url(s: str) -> bool:
-    if not s:
-        return False
-    return (
-        s.startswith(("http://", "https://"))
-        or "youtube.com" in s
-        or "youtu.be" in s
-        or (len(s) == 11 and not s.startswith("-"))
-    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -77,6 +68,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-c", "--cookies", help="Path to Netscape-format cookies.txt file")
     p.add_argument("-p", "--proxy", help="HTTP / HTTPS proxy URL")
     p.add_argument("-f", "--format", type=int, help="Target specific itag (e.g. 137, 251)")
+    p.add_argument("--lang", help="Caption language code for subtitle export, such as en or es-419")
+    p.add_argument("--subtitle-format", choices=("vtt", "srt"), help="File format for subtitle export")
     p.add_argument("-j", "--json", action="store_true", help="Output structured JSON")
     p.add_argument("-v", "--verbose", action="store_true", help="Enable verbose error tracebacks")
     p.add_argument("--quiet", action="store_true", help="Suppress progress output")
@@ -92,7 +85,8 @@ def _target_quality(args: argparse.Namespace) -> str | int:
 
 def main():
     parser = build_parser()
-    args = parser.parse_args()
+    # Preserve literal targets after "--", including dash-prefixed search queries.
+    args = parser.parse_args() if "--" in sys.argv[1:] else parser.parse_intermixed_args()
 
     cmd = args.command
     url = args.url
@@ -100,11 +94,12 @@ def main():
         parser.print_help()
         return
 
-    if url is None and _is_url(cmd):
+    if url is None and extract_video_id(cmd):
         cmd, url = "download", cmd
     if cmd in ("get", "list", "download", "info", "subs", "search", "thumb", "chapters", "related", "batch", "resume") and not url:
         parser.error(f"{cmd} requires an argument")
 
+    args.export_subtitles = cmd == "subs" and bool(args.output or args.lang or args.subtitle_format)
     config = load_config()
     args.quality = args.quality or config["default_quality"] or "best"
     args.audio = args.audio or config["default_audio_only"]
@@ -115,6 +110,8 @@ def main():
         args.output = os.path.join(config["default_output_dir"], "")
 
     try:
+        if args.cookies:
+            args.cookies = find_cookies_path(args.cookies)
         if cmd == "get":
             _handle_get(url, args)
         elif cmd == "list":
@@ -249,6 +246,16 @@ def _handle_info(url: str, args: argparse.Namespace):
 
 
 def _handle_subs(url: str, args: argparse.Namespace):
+    if args.export_subtitles:
+        path = download_subtitles(
+            url, output=args.output, language=args.lang, subtitle_format=args.subtitle_format,
+            cookies_file=args.cookies, proxy=args.proxy, timeout=args.timeout,
+        )
+        if args.json:
+            print(json.dumps({"path": path}, ensure_ascii=False))
+        elif not args.quiet:
+            print(f"Saved subtitles to: {path}")
+        return
     subs = list_subtitles(url, cookies_file=args.cookies, proxy=args.proxy, timeout=args.timeout)
     if args.json:
         print(json.dumps(subs, indent=2, ensure_ascii=False))
@@ -281,9 +288,8 @@ def _handle_search(query: str, args: argparse.Namespace):
 
 
 def _handle_thumb(url: str, args: argparse.Namespace):
-    vid = extract_video_id(url) or url
     path = download_thumbnail(
-        vid, output=args.output, cookies_file=args.cookies, proxy=args.proxy, timeout=args.timeout,
+        url, output=args.output, cookies_file=args.cookies, proxy=args.proxy, timeout=args.timeout,
     )
     if not args.quiet:
         print(f"Saved thumbnail to: {path}")
@@ -302,9 +308,8 @@ def _handle_chapters(url: str, args: argparse.Namespace):
 
 
 def _handle_related(url: str, args: argparse.Namespace):
-    vid = extract_video_id(url) or url
     rel = get_related_videos(
-        vid, cookies_file=args.cookies, proxy=args.proxy, timeout=args.timeout, max_results=args.max_results,
+        url, cookies_file=args.cookies, proxy=args.proxy, timeout=args.timeout, max_results=args.max_results,
     )
     if args.json:
         print(json.dumps(rel, indent=2, ensure_ascii=False))
